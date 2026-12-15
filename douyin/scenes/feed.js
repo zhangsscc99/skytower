@@ -92,7 +92,7 @@ export function createScene() {
   const tap = singleTap()
   const g = Tower.create(4)
   let app, pending, lastView
-  const heading = document.createElement('canvas')
+  const heading = dy.createCanvas()
   function cancel() {
     tap.cancel()
     clearTimeout(pending)

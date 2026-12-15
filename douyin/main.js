@@ -1,4 +1,4 @@
-import { pointerToCanvasUV } from './pointer-coordinates.js'
+import { bindInput, pointerToCanvasUV } from './pointer-coordinates.js'
 import { layout } from './shared/layout.js'
 import { createRenderer } from './shared/render.js'
 import { createScene as createFeed } from './scenes/feed.js'
@@ -58,15 +58,13 @@ function frame(now) {
   else previous = null
 }
 
-for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
-  canvas.addEventListener(type, event => {
-    if (!visible || !current) return
-    const uv = pointerToCanvasUV(event, canvas)
-    const p = uv && { x: uv.x * app.view.width, y: uv.y * app.view.height }
-    current.onPointer(type, app.view.allowed(p) ? p : null, event)
-  })
-}
-canvas.addEventListener('lostpointercapture', () => current?.lostCapture?.())
+bindInput((type, event) => {
+  if (!visible || !current) return
+  if (type === 'lostpointercapture') return current.lostCapture?.()
+  const uv = pointerToCanvasUV(event, app.view)
+  const p = uv && { x: uv.x * app.view.width, y: uv.y * app.view.height }
+  current.onPointer(type, app.view.allowed(p) ? p : null, event)
+}, () => app.preview)
 
 async function loadType() {
   // The web source embeds WOFF2. Use the same CJK outlines in a local OpenType
@@ -79,9 +77,6 @@ async function loadType() {
   }
 }
 const prepared = loadType().then(() => {
-  // Some bridge FontFaceSet implementations have no loadingdone event.
-  if (!document.fonts) document.fonts = { status: 'loaded' }
-  if (!document.fonts.addEventListener) document.fonts.addEventListener = () => {}
   app.draw = createRenderer(canvas, ctx)
 })
 let pending

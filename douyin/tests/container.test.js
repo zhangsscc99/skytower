@@ -1,8 +1,10 @@
+import { adaptPaint } from '../scripts/adapt-paint.mjs'
+import { createAudio } from '../scenes/audio.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { pointerToCanvasUV } from '../pointer-coordinates.js'
+import { bindInput, pointerToCanvasUV } from '../pointer-coordinates.js'
 import { layout, inside } from '../shared/layout.js'
 import { singleTap } from '../scenes/feed.js'
 import { createRecords } from '../shared/records.js'
@@ -21,7 +23,7 @@ test('the game, renderer, web type and SHA-256 manifest are in sync', () => {
     assert.equal(hash('shared/' + file), digest, file + ': ' + message)
     expected += digest + '  shared/' + file + '\n'
   }
-  assert.equal(source('SHARED.sha256'), expected, message)
+  assert.equal(source('SHARED.sha256.txt'), expected, message)
 })
 
 test('offline runtime, supported paths, no input fields or business dialogs', () => {
@@ -36,14 +38,14 @@ test('offline runtime, supported paths, no input fields or business dialogs', ()
 
 test('SDK, classic scripts, lazy detail, one lifecycle, explicit ready and DPR cap', () => {
   const entry = source('index.html')
-  assert.match(entry, /douyin-interact-bridge-sdk\.js[^]*shared\/game\.js[^]*shared\/art\.js[^]*type="module" src="main.js"/)
+  assert.match(entry, /douyin-interact-bridge-sdk\.js[^]*shared\/game\.js[^]*paint\.js[^]*type="module" src="main.js"/)
   assert.equal(JSON.parse(source('openplay.json')).detailEntry, 'scenes/detail.js')
   const main = source('main.js')
   assert.match(main, /from '.\/scenes\/feed.js'/)
   assert.match(main, /import\('.\/scenes\/detail.js'\)/)
   assert.match(main, /dy\.deferFeedReady\(\)[^]*current\.render\(\)[^]*ready\(\)/)
   assert.match(main, /dy\.watchSafeArea\(resize\)/)
-  assert.match(main, /pointerToCanvasUV\(event, canvas\)/)
+  assert.match(main, /pointerToCanvasUV\(event, app\.view\)/)
   assert.match(main, /Math.min\(2, window.devicePixelRatio/)
   const code = runtime.filter(p => !p.includes('-sdk.')).map(source).join('\n')
   assert.equal(code.match(/dy\.onLifecycleChange\s*\(/g)?.length, 1)
@@ -153,4 +155,83 @@ test('a late, malformed cloud snapshot cannot replace either local record', asyn
   const records = createRecords((_, floor=4, people=16) => ({ floor, people }), () => {})
   assert.deepEqual(await write.promise, { floor: 4, people: 16 })
   assert.deepEqual(records.best, { floor: 4, people: 16 })
+})
+
+test('generated renderer tracks R4 and uses only bridge canvas paths', () => {
+  const paint = source('paint.js')
+  assert.equal(paint, adaptPaint(source('shared/art.js')))
+  assert.doesNotMatch(paint, /Path2D|document\.fonts/)
+  assert.doesNotMatch(source('main.js'), /canvas\.addEventListener/)
+})
+
+test('host touches use logical coordinates, reject multitouch and exclude duplicate pointers', t => {
+  const handlers = {}, calls = []
+  globalThis.dy = {}
+  for (const type of ['Start', 'Move', 'End', 'Cancel']) {
+    dy['onTouch' + type] = fn => { handlers[type] = fn }
+  }
+  globalThis.window = { addEventListener(type, fn) { handlers[type] = fn } }
+  t.after(() => { delete globalThis.dy; delete globalThis.window })
+  let browser = false
+  bindInput((type, e) => calls.push([type, e]), () => browser)
+  const point = { identifier: 8, screenX: 195, screenY: 422 }
+  const event = { changedTouches: [point], touches: [point], timeStamp: 100 }
+  handlers.Start(event)
+  handlers.pointerdown({})
+  handlers.Move(event)
+  handlers.End({ ...event, touches: [] })
+  handlers.Start({ ...event, touches: [point, point] })
+  handlers.Cancel({ ...event, changedTouches: [] })
+  browser = true
+  handlers.Start(event)
+  handlers.pointerdown({})
+  assert.deepEqual(calls.map(([type]) => type),
+    ['pointerdown','pointermove','pointerup','pointercancel','pointercancel','pointerdown'])
+  const down = calls[0][1]
+  assert.equal(down.pointerId, 8)
+  assert.equal(down.button, 0)
+  assert.deepEqual(pointerToCanvasUV(down, { width: 390, height: 844 }), { x: .5, y: .5 })
+})
+
+test('bundled audio reuses clips, loops music and stays paused after leaving detail', t => {
+  const players = []
+  let begin, end
+  globalThis.dy = {
+    onAudioInterruptionBegin(fn) { begin = fn },
+    onAudioInterruptionEnd(fn) { end = fn },
+    createInnerAudioContext() {
+      const player = {
+        play() { this.playing = true },
+        pause() { this.playing = false },
+        seek(time) { this.position = time }
+      }
+      players.push(player)
+      return player
+    }
+  }
+  t.after(() => { delete globalThis.dy })
+  const audio = createAudio()
+  audio.play('release')
+  audio.play('release')
+  audio.music(true)
+  assert.equal(players.length, 2)
+  const [fx, music] = players
+  assert.equal(fx.position, 0)
+  assert.equal(fx.loop, false)
+  assert.equal(music.loop, true)
+  assert.equal(music.src, 'audio/music.mp3')
+  begin()
+  assert.ok(!music.playing && !fx.playing)
+  end()
+  assert.ok(music.playing && !fx.playing)
+  begin()
+  audio.pause()
+  end()
+  assert.equal(music.playing, false)
+  audio.music(true)
+  assert.equal(music.playing, true)
+  audio.pause()
+  assert.equal(music.playing, false)
+  globalThis.dy = {}
+  createAudio().play('release')
 })

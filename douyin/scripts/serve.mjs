@@ -4,7 +4,7 @@ import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const types = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
+const types = { '.mp3': 'audio/mpeg', '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
   '.otf': 'font/otf', '.ttf': 'font/ttf', '.json': 'application/json' }
 
 createServer(async (req, res) => {

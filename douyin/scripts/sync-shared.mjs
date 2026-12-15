@@ -1,3 +1,4 @@
+import { adaptPaint } from './adapt-paint.mjs'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 
@@ -11,5 +12,8 @@ for (const file of ['game.js', 'art.js', 'type.css']) {
   const digest = createHash('sha256').update(await readFile(target)).digest('hex')
   manifest += digest + '  ' + path + '\n'
 }
-await writeFile(new URL('SHARED.sha256', root), manifest)
+await writeFile(new URL('SHARED.sha256.txt', root), manifest)
 process.stdout.write(manifest)
+
+const art = await readFile(new URL('shared/art.js', root), 'utf8')
+await writeFile(new URL('paint.js', root), adaptPaint(art))

@@ -312,3 +312,30 @@ test('host lifecycle, asymmetric safe area, archive merge and no second CTA',asy
   expect((await state(page)).panel).toBe('pause')
   expect(await page.evaluate(()=>mockHost.ready)).toBe(1)
 })
+
+test('local MP3 playback, pause and resume through the SDK',async({page})=>{
+  await page.addInitScript(()=>{
+    window.tracks={}
+    const play=HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play=function(){
+      tracks[this.src.split('/').pop()]=this
+      return play.call(this)
+    }
+  })
+  await openDetail(page)
+  await page.touchscreen.tap(308,799)
+  await page.touchscreen.tap(110,452)
+  await page.touchscreen.tap(110,452)
+  await page.waitForFunction(()=>tracks['enable.mp3']?.currentTime>0)
+  await page.touchscreen.tap(249,451)
+  await page.touchscreen.tap(195,540)
+  await page.waitForFunction(()=>tracks['music.mp3']?.currentTime>.1)
+  expect(await page.evaluate(()=>tracks['music.mp3'].loop)).toBe(true)
+  await page.touchscreen.tap(308,799)
+  const paused=await page.evaluate(()=>tracks['music.mp3'].currentTime)
+  expect(await page.evaluate(()=>tracks['music.mp3'].paused)).toBe(true)
+  await page.touchscreen.tap(195,540)
+  await page.waitForFunction(t=>tracks['music.mp3'].currentTime>t,paused)
+  await page.touchscreen.tap(193,657)
+  await page.waitForFunction(()=>tracks['release.mp3']?.currentTime>0)
+})
