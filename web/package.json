@@ -1,0 +1,10 @@
+{
+  "name": "skytower-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Skytower (摩天楼跳跃) - vertical pixel-art tower climbing H5 game",
+  "scripts": {
+    "test": "node --test"
+  }
+}
