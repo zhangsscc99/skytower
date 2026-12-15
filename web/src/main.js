@@ -91,6 +91,9 @@ function bootstrap() {
     if (game.mode === 'paused') {
       if (hitTestRect(HUD_RECTS.btnResume, x, y)) {
         game.togglePause();
+      } else if (hitTestRect(HUD_RECTS.btnMenuBoost, x, y) && game.jetpackEnergy >= 100) {
+        game.togglePause();
+        game.activateJetpack();
       } else if (hitTestRect(HUD_RECTS.btnMenuRestart, x, y)) {
         game.reset({ startFloor: 0 });
       }

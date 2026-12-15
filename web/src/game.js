@@ -106,6 +106,7 @@ export class SkytowerGame {
 
     this.mode = mode; // 'playing' | 'paused' | 'gameover'
     this.time = 0;
+    this.swayPhase = 0;
     this.deathTime = 0;
 
     // Build initial tower with generous headroom above startFloor
@@ -152,16 +153,17 @@ export class SkytowerGame {
       dead: false,
     };
 
-    // Frame camera cleanly: place player at ~72% down screen
-    this.cameraY = startPlat.y - WORLD_H * 0.72;
-    this.highestCameraY = this.cameraY;
+    // Keep the occupied tower in the bottom third, clear of the milestone.
+    this.cameraY = startPlat.y - WORLD_H * 0.8;
+    this.landingTime = -1;
+    this.skyOffset = 0;
 
     // Visual altitude smoothly tracks floor for continuous sky gradients
     this.visualFloor = clampedStart;
 
-    // Milestone banner (50层 / 60层 / 70层...)
+    // Milestones visible in the recording
     this.banner = null;
-    if (clampedStart === 50 || clampedStart === 60 || (clampedStart >= 70 && clampedStart % 10 === 0)) {
+    if (clampedStart === 50 || clampedStart === 60) {
       this.triggerMilestoneBanner(clampedStart);
     }
 
@@ -192,7 +194,7 @@ export class SkytowerGame {
       this.stars.push({
         x: Math.floor(arng() * (WORLD_W - 8)) + 4,
         y: Math.floor(arng() * (WORLD_H * 0.78)) + 16,
-        size: arng() < 0.22 ? 3 : 2,
+        size: arng() < 0.5 ? 2 : 1,
         phase: arng() * Math.PI * 2,
         speed: 1.6 + arng() * 2.8,
         threshold: i / 72, // earlier stars appear first as starDensity ramps up
@@ -200,25 +202,19 @@ export class SkytowerGame {
       });
     }
 
-    // Drifting pixel clouds
-    this.clouds = [];
-    for (let i = 0; i < 6; i++) {
-      this.clouds.push({
-        x: Math.floor(arng() * WORLD_W),
-        y: 68 + i * 74 + Math.floor(arng() * 26),
-        speed: (arng() < 0.5 ? 1 : -1) * (10 + arng() * 14),
-        scale: arng() < 0.4 ? 2 : 1.5,
-      });
-    }
+    this.clouds = [
+      { x: 70, y: 312, speed: 6 },
+      { x: 338, y: 698, speed: -8 },
+    ];
 
     const stageInfo = getSkyStage(startFloor);
 
-    // V-formation geese flock (active at 50 <= floor < 64)
+    // V-formation geese flock (active at 50 <= floor < 60)
     this.geese = {
       active: stageInfo.hasGeese,
-      x: stageInfo.hasGeese ? 118 : -140,
-      y: 238,
-      vx: 38,
+      x: 88,
+      y: 260,
+      vx: 28,
       wingPhase: 0,
       count: 5,
     };
@@ -226,18 +222,18 @@ export class SkytowerGame {
     // Small pixel airplane with thin white contrail (active at 50 <= floor < 60)
     this.smallPlane = {
       active: stageInfo.hasSmallPlane,
-      x: stageInfo.hasSmallPlane ? 240 : WORLD_W + 90,
-      y: 122,
-      vx: -62,
+      x: stageInfo.hasSmallPlane ? 224 : WORLD_W,
+      y: 352,
+      vx: -28,
       dir: -1,
     };
 
     // Large double-deck Boeing jumbo jet with thick contrail (active at floor >= 60)
     this.jumboJet = {
       active: stageInfo.hasJumboJet,
-      x: stageInfo.hasJumboJet ? 190 : -160,
-      y: 158,
-      vx: 54,
+      x: stageInfo.hasJumboJet ? 165 : -80,
+      y: 422,
+      vx: 29,
       dir: 1,
     };
   }
@@ -245,7 +241,6 @@ export class SkytowerGame {
   triggerMilestoneBanner(floor) {
     this.banner = {
       text: `${floor}层`,
-      subtext: floor === 50 ? '深蓝高空 · 雁阵与飞机' : floor === 60 ? '暗紫星空 · 摇晃加剧!' : '继续向上!',
       timer: 2.6,
       duration: 2.6,
       floor,
@@ -400,6 +395,8 @@ export class SkytowerGame {
     }
 
     this.time += dt;
+    // Keep the stack coherent even after minutes of play.
+    this.swayPhase += this.platforms[this.floor+1].freq * dt;
 
     // Ensure enough platforms above current altitude
     this.ensureTowerGenerated(this.floor + 26);
@@ -409,7 +406,7 @@ export class SkytowerGame {
     const maxActive = Math.min(this.platforms.length - 1, this.floor + 20);
     for (let i = minActive; i <= maxActive; i++) {
       const plat = this.platforms[i];
-      updatePlatformMotion(plat, this.time);
+      updatePlatformMotion(plat, this.time, this.swayPhase);
       if (plat.perfectGlint > 0) plat.perfectGlint = Math.max(0, plat.perfectGlint - dt);
     }
 
@@ -426,16 +423,11 @@ export class SkytowerGame {
       this.visualFloor = this.floor;
     }
 
-    // Camera smoothly tracks upward; allows falling 1 floor to recover while maintaining upward pressure
-    const desiredCamY = this.player.y - WORLD_H * 0.62;
-    const minCamY = this.platforms[this.floor].y - WORLD_H * 0.66;
-    const targetCamY = Math.min(desiredCamY, minCamY);
-    if (targetCamY < this.highestCameraY) {
-      this.highestCameraY = targetCamY;
-    }
-    // Keep camera near the highest reached zone (never drops below highestCameraY + 130)
-    const clampedTargetCamY = Math.min(targetCamY, this.highestCameraY + 40);
-    this.cameraY += (clampedTargetCamY - this.cameraY) * Math.min(1, dt * 7.5);
+    // Scroll on a completed floor, so the jump arc remains visible.
+    const targetCamY = this.platforms[this.floor].y - WORLD_H * 0.8;
+    this.cameraY += (targetCamY - this.cameraY) * Math.min(1, dt * 8);
+    const drift = (this.platforms[this.startFloor].y - WORLD_H * 0.8 - this.cameraY) * 0.48;
+    this.skyOffset = drift;
 
     // Milestone banner timer
     if (this.banner) {
@@ -600,6 +592,7 @@ export class SkytowerGame {
       const gainedFloors = plat.floor - this.floor;
       const prevFloor = this.floor;
       this.floor = plat.floor;
+      this.landingTime = this.time;
       plat.landed = true;
       this.allowBestUpdate = true;
 
@@ -624,7 +617,6 @@ export class SkytowerGame {
       }
       if (this.floor >= 70 && Math.floor(prevFloor / 10) < Math.floor(this.floor / 10)) {
         points += 150;
-        this.triggerMilestoneBanner(Math.floor(this.floor / 10) * 10);
       }
 
       this.score += points;
@@ -645,7 +637,7 @@ export class SkytowerGame {
         }
       }
 
-      const label = isPerfect ? `PERFECT +${points}` : `+${points}`;
+      const label = `+${points}`;
       this.addPopup(p.x, p.y - 40, label, isPerfect ? '#FFF05A' : '#FFFFFF');
       this.onEvent(isPerfect ? 'perfectLand' : 'land', { floor: this.floor, points, combo: this.combo });
     } else {
@@ -697,7 +689,7 @@ export class SkytowerGame {
   }
 
   updateAmbientEntities(dt) {
-    const stage = getSkyStage(this.visualFloor);
+    const stage = getSkyStage(this.floor);
 
     // Clouds drift endlessly
     for (const c of this.clouds) {
@@ -706,13 +698,13 @@ export class SkytowerGame {
       if (c.x < -70) c.x = WORLD_W + 70;
     }
 
-    // Geese V-formation (50 <= floor < 64)
+    // Geese V-formation (50 <= floor < 60)
     if (stage.hasGeese) {
       this.geese.active = true;
       this.geese.x += this.geese.vx * dt;
       this.geese.wingPhase += dt * 7.5;
       if (this.geese.x > WORLD_W + 120) {
-        this.geese.x = -110;
+        this.geese.x = -12;
         this.geese.y = 140 + ((this.floor * 29) % 130);
       }
     } else {
@@ -723,12 +715,12 @@ export class SkytowerGame {
     if (stage.hasSmallPlane) {
       if (!this.smallPlane.active) {
         this.smallPlane.active = true;
-        this.smallPlane.x = WORLD_W + 50;
-        this.smallPlane.y = 115;
+        this.smallPlane.x = WORLD_W - 52;
+        this.smallPlane.y = 352 - this.skyOffset;
       }
       this.smallPlane.x += this.smallPlane.vx * dt;
-      if (this.smallPlane.x < -120) {
-        this.smallPlane.x = WORLD_W + 80;
+      if (this.smallPlane.x < -90) {
+        this.smallPlane.x = WORLD_W + 8;
         this.smallPlane.y = 95 + ((Math.floor(this.time * 13) * 19) % 120);
       }
     } else {
@@ -739,12 +731,12 @@ export class SkytowerGame {
     if (stage.hasJumboJet) {
       if (!this.jumboJet.active) {
         this.jumboJet.active = true;
-        this.jumboJet.x = -90;
-        this.jumboJet.y = 152;
+        this.jumboJet.x = 8;
+        this.jumboJet.y = 422 - this.skyOffset;
       }
       this.jumboJet.x += this.jumboJet.vx * dt;
-      if (this.jumboJet.x > WORLD_W + 160) {
-        this.jumboJet.x = -120;
+      if (this.jumboJet.x > WORLD_W + 100) {
+        this.jumboJet.x = -80;
         this.jumboJet.y = 120 + ((Math.floor(this.time * 17) * 23) % 130);
       }
     } else {
@@ -756,7 +748,7 @@ export class SkytowerGame {
    * Read-only diagnostic snapshot for HUD, debugging, and Playwright E2E assertions.
    */
   getSnapshot() {
-    const stageInfo = getSkyStage(this.visualFloor);
+    const stageInfo = getSkyStage(this.floor);
     const swayInfo = getSwayParams(this.floor);
     const nextPlat = this.platforms[this.currentFloor + 1] || null;
     const standPlat = this.platforms[this.currentFloor] || null;

@@ -238,3 +238,26 @@ test('5-second main thread TaskDuration <= 3.0s at heavy floor-60 scene', async 
   expect(deltaSec).toBeLessThanOrEqual(3.0);
   expect(errors).toEqual([]);
 });
+
+test('milestone ink stays on the right and the compact menu can launch a boost', async ({ page }) => {
+  const errors = attachErrorCollector(page);
+  for (const floor of [50, 60]) {
+    await page.goto('/?floor=' + floor);
+    const ink = await page.evaluate(() => {
+      const ctx = document.querySelector('canvas').getContext('2d');
+      const { data } = ctx.getImageData(245, 490, 140, 75);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 240 && data[i+1] > 205 && data[i+2] < 20) count++;
+      }
+      return count;
+    });
+    expect(ink).toBeGreaterThan(1200);
+  }
+  const controls = await page.evaluate(() => window.__SKYTOWER__.getHudRects());
+  for (const r of [controls.btnMenu, controls.btnMenuBoost]) {
+    await page.mouse.click(r.x + r.w / 2, r.y + r.h / 2);
+  }
+  await page.waitForFunction(() => window.__SKYTOWER__.getState().floor === 63);
+  expect(errors).toEqual([]);
+});

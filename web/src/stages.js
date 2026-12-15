@@ -72,14 +72,16 @@ export function getSkyStage(floor) {
   const stage = stageId === 0 ? 'night' : stageId === 1 ? 'deep_blue' : 'dark_purple';
   const label = stageId === 0 ? '夜幕低空' : stageId === 1 ? '深蓝高空' : '暗紫星空';
 
-  // Compute blended sky gradient RGB stops continuously
+  // The upper sky turns purple first. The navy horizon lingers until floor 64.
   const baseTop = lerpRgb(PALETTE.nightTop, PALETTE.deepBlueTop, deepBlueBlend);
   const baseMid = lerpRgb(PALETTE.nightMid, PALETTE.deepBlueMid, deepBlueBlend);
   const baseBot = lerpRgb(PALETTE.nightBot, PALETTE.deepBlueBot, deepBlueBlend);
 
-  const topRgb = lerpRgb(baseTop, PALETTE.darkPurpleTop, purpleBlend);
-  const midRgb = lerpRgb(baseMid, PALETTE.darkPurpleMid, purpleBlend);
-  const botRgb = lerpRgb(baseBot, PALETTE.darkPurpleBot, purpleBlend);
+  const front = Math.min(1, purpleBlend * 3);
+  const topRgb = lerpRgb(baseTop, PALETTE.darkPurpleTop, front);
+  const midRgb = lerpRgb(baseMid, PALETTE.darkPurpleMid, Math.min(1, purpleBlend * 1.35));
+  const horizon = lerpRgb(baseBot, [11, 12, 34], front);
+  const botRgb = lerpRgb(horizon, PALETTE.darkPurpleBot, clamp((purpleBlend - 0.36) / 0.64, 0, 1));
 
   return {
     floor: f,
@@ -89,8 +91,8 @@ export function getSkyStage(floor) {
     deepBlueBlend,
     purpleBlend,
     starDensity,
-    cloudTarget: stageId === 0 ? 2 : stageId === 1 ? 5 : 3,
-    hasGeese: stageId >= 1 && f < 64,
+    cloudTarget: f >= 64 ? 0 : stageId === 2 ? 1 : 2,
+    hasGeese: stageId === 1,
     hasSmallPlane: stageId === 1,
     hasJumboJet: stageId >= 2,
     hasStars: stageId >= 2,

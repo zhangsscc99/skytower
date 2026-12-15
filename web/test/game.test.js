@@ -175,3 +175,26 @@ test('?floor=49, ?floor=59, ?floor=60 initialize accurate stages and ambient ent
   assert.ok(s60.swayAmp > s59.swayAmp * 1.75);
   assert.equal(s60.bannerText, '60层');
 });
+
+test('square rooms, resting camera and exact milestone transitions during play', () => {
+  for (const floor of [50, 60]) {
+    const game = new SkytowerGame({ startFloor: floor - 1 });
+    const next = game.platforms[floor];
+    assert.equal(next.w, next.h);
+    assert.equal(game.platforms[floor - 1].y - next.y, next.h);
+    const startY = game.cameraY;
+    game.requestJump(next.x);
+    for (let i = 0; i < 90 && game.floor < floor; i++) {
+      game.pointerSteerX = next.x;
+      game.step(1 / 60);
+      if (game.floor < floor) assert.equal(game.cameraY, startY);
+    }
+    const snapshot = game.getSnapshot();
+    assert.equal(snapshot.floor, floor);
+    assert.equal(snapshot.bannerText, floor + '层');
+    assert.equal(snapshot.hasSmallPlane, floor === 50);
+    assert.equal(snapshot.hasJumboJet, floor === 60);
+    assert.ok(snapshot.visualFloor < floor, 'sky colors blend after landing');
+    assert.ok(game.cameraY < startY);
+  }
+});

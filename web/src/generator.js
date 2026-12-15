@@ -91,20 +91,9 @@ export function createGroundPlatform() {
  * Determine platform width (single or double building block) by floor.
  */
 function pickPlatformSpec(floor, rng) {
-  if (floor <= 3) {
-    return { w: 112, units: 2 };
-  }
-  if (floor < 20) {
-    return rng() < 0.45 ? { w: 108, units: 2 } : { w: 80, units: 1 };
-  }
-  if (floor < 50) {
-    return rng() < 0.28 ? { w: 104, units: 2 } : { w: 76, units: 1 };
-  }
-  if (floor < 60) {
-    return rng() < 0.22 ? { w: 96, units: 2 } : { w: 72, units: 1 };
-  }
-  // 60+ floors: tighter classic single blocks with occasional double blocks
-  return rng() < 0.16 ? { w: 88, units: 2 } : { w: 68, units: 1 };
+  const double = floor <= 3 || (floor < 45 && rng() < 0.15);
+  const units = double ? 2 : 1;
+  return { w: PLATFORM_H * units, units };
 }
 
 /**
@@ -115,21 +104,12 @@ export function generateNextPlatform(prevPlat, rng) {
   const sway = getSwayParams(floor);
   const { w, units } = pickPlatformSpec(floor, rng);
 
-  // Vertical spacing: comfortable onboarding on floors 1..3, rhythmic 80..98 px upward
-  let dy;
-  if (floor <= 3) {
-    dy = Math.round(randomRange(rng, 78, 86));
-  } else if (floor < 50) {
-    dy = Math.round(randomRange(rng, 82, 96));
-  } else if (floor < 60) {
-    dy = Math.round(randomRange(rng, 86, 98));
-  } else {
-    dy = Math.round(randomRange(rng, 88, 100));
-  }
+  // Floors interlock at the same pitch as the square window modules.
+  const dy = PLATFORM_H;
 
   // Screen-safe center bounds accounting for full horizontal sway
-  const minCenterX = SCREEN_MARGIN + w / 2 + sway.ampX;
-  const maxCenterX = WORLD_W - SCREEN_MARGIN - w / 2 - sway.ampX;
+  const minCenterX = Math.max(floor >= 4 ? 145 : 0, SCREEN_MARGIN + w / 2 + sway.ampX);
+  const maxCenterX = WORLD_W - minCenterX;
 
   // Compute horizontal step limit guaranteeing worst-case reachability
   const tLand = computeLandingTime(dy, PHYSICS);
@@ -137,19 +117,8 @@ export function generateNextPlatform(prevPlat, rng) {
   const surfaceAssist = prevPlat.w * 0.4 + w * 0.4;
   const safeWorstDx = Math.max(24, Math.floor(airReachX * 0.94 + surfaceAssist - prevPlat.swayAmp - sway.ampX));
 
-  let maxDx;
-  if (floor <= 3) {
-    maxDx = Math.min(72, safeWorstDx);
-  } else if (floor < 50) {
-    maxDx = Math.min(118, safeWorstDx);
-  } else if (floor < 60) {
-    maxDx = Math.min(112, safeWorstDx);
-  } else {
-    maxDx = Math.min(92, safeWorstDx);
-  }
-
-  // Encourage lively left-right alternation rather than stacking straight vertically
-  const minPreferredDx = floor <= 3 ? 28 : 34;
+  const maxDx = Math.min(floor <= 3 ? 68 : 30, safeWorstDx);
+  const minPreferredDx = floor <= 3 ? 38 : 10;
   const lowX = Math.max(minCenterX, prevPlat.baseX - maxDx);
   const highX = Math.min(maxCenterX, prevPlat.baseX + maxDx);
 
@@ -179,7 +148,8 @@ export function generateNextPlatform(prevPlat, rng) {
   }
 
   baseX = Math.round(clamp(baseX, minCenterX, maxCenterX));
-  const phase = randomRange(rng, 0, Math.PI * 2);
+  // Adjacent rooms sway together. A small lag makes the upper floors flex.
+  const phase = floor === 1 ? randomRange(rng, 0, Math.PI * 2) : prevPlat.phase + 0.18;
 
   const plat = {
     floor,
@@ -225,13 +195,13 @@ export function generateTower(targetFloor, seed = 1337) {
 /**
  * Update a platform's horizontal sway & tilt angle at simulation time t (seconds).
  */
-export function updatePlatformMotion(plat, t) {
+export function updatePlatformMotion(plat, t, phase = t * plat.freq) {
   plat.prevX = plat.x;
   if (plat.swayAmp > 0 && plat.freq > 0) {
-    const wave = Math.sin(t * plat.freq + plat.phase);
+    const wave = Math.sin(phase + plat.phase);
     plat.x = plat.baseX + wave * plat.swayAmp;
     // Slight phase offset on tilt makes the building block feel suspended & weighty
-    plat.tilt = Math.sin(t * plat.freq + plat.phase + 0.35) * plat.tiltAmp;
+    plat.tilt = Math.sin(phase + plat.phase + 0.35) * plat.tiltAmp;
   } else {
     plat.x = plat.baseX;
     plat.tilt = 0;
