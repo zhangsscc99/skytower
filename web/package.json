@@ -1,0 +1,5 @@
+{
+  "name": "skyline-web",
+  "private": true,
+  "scripts": { "test": "node --test" }
+}
