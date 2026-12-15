@@ -1,0 +1,156 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { pointerToCanvasUV } from '../pointer-coordinates.js'
+import { layout, inside } from '../shared/layout.js'
+import { singleTap } from '../scenes/feed.js'
+import { createRecords } from '../shared/records.js'
+
+const root = new URL('../', import.meta.url)
+const source = path => readFileSync(new URL(path, root), 'utf8')
+const hash = path => createHash('sha256').update(readFileSync(new URL(path, root))).digest('hex')
+const runtime = ['', 'shared/', 'scenes/'].flatMap(dir => readdirSync(new URL(dir, root))
+  .filter(f => /\.(html|css|js)$/.test(f)).map(f => dir + f))
+
+test('the game, renderer, web type and SHA-256 manifest are in sync', () => {
+  const message = 'Run node scripts/sync-shared.mjs from douyin/'
+  let expected = ''
+  for (const file of ['game.js', 'art.js', 'type.css']) {
+    const digest = hash('../web/' + file)
+    assert.equal(hash('shared/' + file), digest, file + ': ' + message)
+    expected += digest + '  shared/' + file + '\n'
+  }
+  assert.equal(source('SHARED.sha256'), expected, message)
+})
+
+test('offline runtime, supported paths, no input fields or business dialogs', () => {
+  for (const file of runtime) {
+    const text = source(file)
+    assert.doesNotMatch(text, /\.clip\s*\(/, file)
+    if (file === 'douyin-interact-bridge-sdk.js') continue
+    assert.doesNotMatch(text, /https?:\/\/|\bfetch\s*\(|XMLHttpRequest|WebSocket/i, file)
+    assert.doesNotMatch(text, /<(input|textarea)|contenteditable|\b(prompt|alert|confirm|showModal|showToast)\s*\(/i, file)
+  }
+})
+
+test('SDK, classic scripts, lazy detail, one lifecycle, explicit ready and DPR cap', () => {
+  const entry = source('index.html')
+  assert.match(entry, /douyin-interact-bridge-sdk\.js[^]*shared\/game\.js[^]*shared\/art\.js[^]*type="module" src="main.js"/)
+  assert.equal(JSON.parse(source('openplay.json')).detailEntry, 'scenes/detail.js')
+  const main = source('main.js')
+  assert.match(main, /from '.\/scenes\/feed.js'/)
+  assert.match(main, /import\('.\/scenes\/detail.js'\)/)
+  assert.match(main, /dy\.deferFeedReady\(\)[^]*current\.render\(\)[^]*ready\(\)/)
+  assert.match(main, /dy\.watchSafeArea\(resize\)/)
+  assert.match(main, /pointerToCanvasUV\(event, canvas\)/)
+  assert.match(main, /Math.min\(2, window.devicePixelRatio/)
+  const code = runtime.filter(p => !p.includes('-sdk.')).map(source).join('\n')
+  assert.equal(code.match(/dy\.onLifecycleChange\s*\(/g)?.length, 1)
+  assert.doesNotMatch(code, /dy\.on(Show|Hide|SceneChange)\(|visibilitychange/)
+  assert.doesNotMatch(source('scenes/feed.js'), /dblclick|touchstart|contextmenu|\.release\(|addEventListener/)
+})
+
+const host = {
+  safeArea: { left: 12, right: 378, top: 52, bottom: 795 },
+  avoidAreas: [
+    { left: 329, right: 390, top: 281, bottom: 703 },
+    { left: 0, right: 390, top: 725, bottom: 844 }
+  ]
+}
+test('390 × 844, short and tall screens keep a physical center, symmetric HUD and safe CTA', () => {
+  for (const [w, h, area] of [[390,844], [320,568], [430,932], [390,844,host]]) {
+    const { cta, title, header, footer, panel, allowed } = layout(w, h, area)
+    assert.ok(cta.w >= 88 && cta.h >= 88)
+    assert.equal(cta.x + cta.w / 2, w / 2)
+    assert.equal(title.x, w / 2)
+    for (const x of [cta.x, cta.x + cta.w]) for (const y of [cta.y, cta.y + cta.h]) {
+      assert.ok(allowed({ x, y }))
+    }
+    for (const band of [header, footer, panel]) {
+      assert.ok(Math.abs(band.x + 195 * band.s - w / 2) < .01)
+    }
+    for (const [band, x, y] of [[header,26,48], [footer,320,795], [panel,195,540]]) {
+      const p = { x: band.x + band.s*x, y: band.y + band.s*y }
+      assert.ok(allowed(p))
+      assert.ok(inside(p, x-1, y-1, 2, 2, band))
+    }
+  }
+  const view = layout(390, 844, host)
+  assert.equal(view.allowed({ x: 350, y: 450 }), false)
+  assert.equal(view.allowed({ x: 195, y: 750 }), false)
+})
+
+test('pointer template maps CSS coordinates independently of backing resolution', () => {
+  const canvas = { width: 780, height: 1688, getBoundingClientRect: () =>
+    ({ left: 13, top: 35, width: 390, height: 844 }) }
+  assert.deepEqual(pointerToCanvasUV({ clientX: 208, clientY: 457 }, canvas), { x: .5, y: .5 })
+  assert.equal(pointerToCanvasUV({}, canvas), null)
+})
+
+test('only a primary independent tap commits, cancellation and max excursion are sticky', () => {
+  const { cta } = layout(390, 844, host)
+  const { handle } = singleTap()
+  function send(type, timeStamp, x = 195, extra = {}) {
+    return !!handle('pointer' + type, { x, y: cta.y + 45 },
+      { pointerId: 1, isPrimary: true, button: 0, timeStamp, ...extra }, cta)
+  }
+  for (const invalid of [
+    () => send('move', 10, 219), () => send('cancel', 1),
+    () => send('down', 5, 195, { isPrimary: false }), () => send('move', 405)
+  ]) {
+    assert.equal(send('down', 0), false)
+    invalid()
+    assert.equal(send('up', 80), false)
+  }
+  send('down', 0, 25)
+  assert.equal(send('up', 50), false)
+  send('down', 0)
+  assert.equal(send('up', 400), false)
+  send('down', 0)
+  assert.equal(send('up', 60), true)
+  assert.equal(send('up', 61), false)
+})
+
+test('cloud read gates saves, preserves a newer local result and ignores demo starts', async t => {
+  let resolve, saved = []
+  const write = Promise.withResolvers()
+  globalThis.dy = {
+    request() {},
+    loadArchive: () => new Promise(done => { resolve = done }),
+    async saveArchive(text) { saved.push(JSON.parse(text)); write.resolve(); return { ok: true } }
+  }
+  t.after(() => { delete globalThis.dy })
+  const records = createRecords((_, floor=0, people=0) => ({ floor, people }), () => {})
+  records.record({ floor: 60, people: 240, demo: true })
+  records.record({ floor: 12, people: 35 })
+  assert.deepEqual(saved, [])
+  resolve({ ok: true, exist: true, archive: '{"floor":9,"people":43}' })
+  await write.promise
+  assert.deepEqual(records.best, { floor: 12, people: 43 })
+  assert.deepEqual(saved, [records.best])
+})
+
+test('missing cloud transport and blocked storage keep independent bests in memory', t => {
+  globalThis.dy = {}
+  t.after(() => { delete globalThis.dy })
+  const records = createRecords((_, floor=0, people=0) => ({ floor, people }), () => {})
+  records.record({ floor: 7, people: 40 })
+  records.record({ floor: 9, people: 35 })
+  assert.deepEqual(records.best, { floor: 9, people: 40 })
+})
+
+test('a late, malformed cloud snapshot cannot replace either local record', async t => {
+  const write = Promise.withResolvers()
+  globalThis.dy = {
+    request() {},
+    async loadArchive() {
+      return { ok: true, exist: true, archive: '{"floor":100,"people":-1}' }
+    },
+    async saveArchive(text) { write.resolve(JSON.parse(text)); return { ok: true } }
+  }
+  t.after(() => { delete globalThis.dy })
+  const records = createRecords((_, floor=4, people=16) => ({ floor, people }), () => {})
+  assert.deepEqual(await write.promise, { floor: 4, people: 16 })
+  assert.deepEqual(records.best, { floor: 4, people: 16 })
+})
