@@ -6,7 +6,7 @@
 
 > 追加（同日）：这个就在服务器上做好了
 
-**开发环境**：服务器（Linux，8 核 / 16G），执行器 `agy`（`/root/.local/bin/agy`，模型 `gemini-4-neon-high`）。工作目录 `/data/app/wt-skytower-web`、`/data/app/wt-skytower-douyin`（两个 git worktree，各在分支 `lane/web`、`lane/douyin`）。服务器**没有 Blender、没有抖音 CLI**；Mac（有 Blender 和 `douyin-interact-bridge-cli`）暂时离线，定好版后由调度方在 Mac 补 Blender 建模优化与抖音 CLI 校验。
+**开发环境**：服务器（Linux，8 核 / 16G），执行器 `agy`（`/root/.local/bin/agy`，模型 `gemini-4-neon-high`）。工作目录 `/data/app/wt-skytower-web`、`/data/app/wt-skytower-douyin`（两个 git worktree，各在分支 `lane/web`、`lane/douyin`）。**全程在服务器上做，不去 Mac 上做**（用户 2026-12-15 追加原话：「不到mac上做」）。服务器没有 Blender、没有抖音 CLI：Blender 建模优化不在本轮做（纯程序化像素绘制/规则生成 sprite）；抖音侧用浏览器（本地静态服务 + Playwright 手机视口）实跑验收，抖音 CLI 的 check/preview/上传留到用户明确要求投稿时再说。
 
 附：用户发了一段 16 秒的参考游戏实况视频（已存 `docs/refs/ref-gameplay.mp4`，逐帧裁切图 `frame-1s.png` / `frame-6s.png` / `frame-11s.png` / `frame-14s.png`，2fps 联系表 `contact-2fps.jpg`）。视频是竖屏录屏里嵌了一块横屏游戏画面（582×312），字幕说明了阶段机制。
 
@@ -38,7 +38,7 @@
 - 失败条件（坠落出屏？被飞机撞？被摇晃甩下？）与复活/重开节奏（重开 < 300ms、不弹确认框）。
 - 平台生成曲线、跳跃手感（重力/初速/最大跳高）、平台摇晃幅度随楼层的函数、道具（参考视频左下角有喷气背包/火箭图标，是否做成一次性道具由执行器定）。
 - 分数规则、本地持久化（最高层数、解锁）。
-- **Blender**：用户说"可以适当用 blender 优化建模"，但服务器上没有 Blender（Mac 离线），本轮**用纯程序化像素绘制/离线规则生成 sprite** 完成；把"适合交给 Blender 预渲染的素材清单"（角色、楼块、客机等）写进 REPORT 供后续轮在 Mac 上用 Blender 做建模优化。
+- **Blender**：用户说"可以适当用 blender 优化建模"，但用户后来明确「不到mac上做」，服务器上也没有 Blender → **本轮不用 Blender**，全部用程序化像素绘制/离线规则生成 sprite；在 REPORT 里写一句「未用 Blender」及理由即可。
 - 音效/音乐：离线合成（WebAudio 或预生成 WAV，零外链），有开关。
 
 ## 3. 质量要求
@@ -60,7 +60,7 @@
 - Playwright E2E（`workers: 1`，`--repeat-each=3` 全绿）：390×844 视口，真实输入玩到 ≥10 层；`?floor=49`/`?floor=59`/`?floor=60` 分别断言画布/状态处于对应阶段（**并且能实际看到**：阶段色板或状态导出）；失败 → 重开 <300ms；console 无 error。
 - `grep -rn 'https\?://' web/`（排除文档/测试说明）不得命中运行时资源。
 
-### douyin/（服务器上没有抖音 CLI；先用本地静态服务 + Playwright 自查，CLI `check`/`preview` 由调度方在 Mac 恢复后补跑）
+### douyin/（全程在服务器上做；服务器上没有抖音 CLI，用本地静态服务 + Playwright 手机视口实跑验收）
 
 - `npm test`（node --test，零依赖；不传目录参数，必要时 `node --test 'test/*.test.js'`）覆盖与 web 相同的规则断言。
 - 用本地静态服务器（如 `npx http-server` 或自写 node 静态服务，端口 **4311**）+ Playwright（390×844 视口）打开 `http://127.0.0.1:4311/?scene=detail`：无白屏、画面非空像素占比高、无 console error、用真实输入能玩到 ≥10 层、`?floor=49/59/60` 阶段断言、失败重开 <300ms、`--repeat-each=3` 稳定。
