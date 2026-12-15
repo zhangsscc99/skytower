@@ -4,13 +4,17 @@
 
 > 做这个游戏可以吗 网站做哦 然后可以适当用blender优化建模 mac上的blender。然后必须适配抖音小站cli 网页可以部署在我们服务器上任意不用的端口。可以创建github新仓库哦
 
+> 追加（同日）：这个就在服务器上做好了
+
+**开发环境**：服务器（Linux，8 核 / 16G），执行器 `agy`（`/root/.local/bin/agy`，模型 `gemini-4-neon-high`）。工作目录 `/data/app/wt-skytower-web`、`/data/app/wt-skytower-douyin`（两个 git worktree，各在分支 `lane/web`、`lane/douyin`）。服务器**没有 Blender、没有抖音 CLI**；Mac（有 Blender 和 `douyin-interact-bridge-cli`）暂时离线，定好版后由调度方在 Mac 补 Blender 建模优化与抖音 CLI 校验。
+
 附：用户发了一段 16 秒的参考游戏实况视频（已存 `docs/refs/ref-gameplay.mp4`，逐帧裁切图 `frame-1s.png` / `frame-6s.png` / `frame-11s.png` / `frame-14s.png`，2fps 联系表 `contact-2fps.jpg`）。视频是竖屏录屏里嵌了一块横屏游戏画面（582×312），字幕说明了阶段机制。
 
 ## 0. 交付物
 
 - `web/`：纯静态 H5，手机竖屏优先（390×844 基准），部署端口 **3044**，公网 `https://openfolio.uk/skytower/`（服务器根目录 `/data/app/skytower/skytower`）。
-- `douyin/`：抖音小站互动内容（`douyin-interact-bridge-cli`，canvas 引擎，Feed/detail 两个场景文件），浏览器预览 `https://openfolio.uk/skytower-dy/?scene=detail`。
-  - **动工前先读 Mac 上随包规范**：`~/.agents/skills/douyin-interact-bridge-skill/SKILL.md` 及 `references/` 下 `canvas2d.md` / `container.md` / `dy.md`。本 SPEC 与规范冲突时，容器硬规以规范为准。
+- `douyin/`：抖音小站互动内容（canvas 引擎，Feed/detail 两个场景文件），浏览器预览 `https://openfolio.uk/skytower-dy/?scene=detail`。仓库里 `douyin/` 已经放好 CLI 模板脚手架（`index.html`、`main.js` 入口、`douyin-interact-bridge-sdk.js`、`pointer-coordinates.js`、`layer-cache.js`、`cloud-progress.js`、`.dy/dy.d.ts`、`fonts/`、`openplay.json`），从它接着写。
+  - **动工前先读容器规范**：`/data/app/hermes-home/skills/software-development/douyin-interactive-content/SKILL.md`（§5「容器硬规」整节，尤其：桥没有 `ctx.clip()`、Feed/detail 两文件、Feed 只用独立单击且热区 ≥88×88、全程禁自由文本、坐标走 `pointer-coordinates.js`、首屏 `dy.deferFeedReady()`、生命周期只注册 `dy.onLifecycleChange`、DPR 上限 2、避免安全区且以画布物理中轴居中）。本 SPEC 与规范冲突时，容器硬规以规范为准。
 - 一个 GitHub 仓库 `zhangsscc99/skytower`，两个子目录，两条车道互不修改对方目录（公共素材可各自复制一份）。
 
 ## 1. 已定死（来自参考视频，不许改）
@@ -34,7 +38,7 @@
 - 失败条件（坠落出屏？被飞机撞？被摇晃甩下？）与复活/重开节奏（重开 < 300ms、不弹确认框）。
 - 平台生成曲线、跳跃手感（重力/初速/最大跳高）、平台摇晃幅度随楼层的函数、道具（参考视频左下角有喷气背包/火箭图标，是否做成一次性道具由执行器定）。
 - 分数规则、本地持久化（最高层数、解锁）。
-- 是否用 **Blender** 辅助建模：Mac 上有 `/Applications/Blender.app/Contents/MacOS/Blender`。用户说"可以适当用 blender 优化建模"——若执行器判断对质感/效率有增益（如 Blender 脚本生成 3D 低模并预渲染成像素 sprite：楼块、角色、客机；或 glb 离线烘焙），就做，并把 Blender 脚本与产出物提交进仓库，在 `docs/DESIGN.md` 写明命令与可复现方式；**不强制，不能因此拖慢交付**。若不用 Blender，在 REPORT 里写一句理由。
+- **Blender**：用户说"可以适当用 blender 优化建模"，但服务器上没有 Blender（Mac 离线），本轮**用纯程序化像素绘制/离线规则生成 sprite** 完成；把"适合交给 Blender 预渲染的素材清单"（角色、楼块、客机等）写进 REPORT 供后续轮在 Mac 上用 Blender 做建模优化。
 - 音效/音乐：离线合成（WebAudio 或预生成 WAV，零外链），有开关。
 
 ## 3. 质量要求
@@ -56,13 +60,14 @@
 - Playwright E2E（`workers: 1`，`--repeat-each=3` 全绿）：390×844 视口，真实输入玩到 ≥10 层；`?floor=49`/`?floor=59`/`?floor=60` 分别断言画布/状态处于对应阶段（**并且能实际看到**：阶段色板或状态导出）；失败 → 重开 <300ms；console 无 error。
 - `grep -rn 'https\?://' web/`（排除文档/测试说明）不得命中运行时资源。
 
-### douyin/（按随包 skill 的验收）
+### douyin/（服务器上没有抖音 CLI；先用本地静态服务 + Playwright 自查，CLI `check`/`preview` 由调度方在 Mac 恢复后补跑）
 
-- `check . --json` → `ok:true` 且 `errors` 为空（输出先落文件再解析）。
-- `preview . --no-open` 无头自检：首屏就绪、无白屏、画面有变化（常驻任务用 `nohup … > /tmp/preview.log 2>&1 &`）。
 - `npm test`（node --test，零依赖；不传目录参数，必要时 `node --test 'test/*.test.js'`）覆盖与 web 相同的规则断言。
-- Feed/detail 两个场景文件；Feed 只用独立单击，可点区域 ≥88×88；坐标走模板 `pointer-coordinates.js`；首屏 `dy.deferFeedReady()`。
-- 无 `ctx.clip()`。
+- 用本地静态服务器（如 `npx http-server` 或自写 node 静态服务，端口 **4311**）+ Playwright（390×844 视口）打开 `http://127.0.0.1:4311/?scene=detail`：无白屏、画面非空像素占比高、无 console error、用真实输入能玩到 ≥10 层、`?floor=49/59/60` 阶段断言、失败重开 <300ms、`--repeat-each=3` 稳定。
+- 同样在无 `?scene` 参数下打开 Feed 场景，断言首屏渲染正常。
+- Feed/detail 两个场景文件（`scenes/feed.js`、`scenes/detail.js`）；Feed 只用独立单击，可点区域 ≥88×88；坐标走模板 `pointer-coordinates.js`；首屏 `dy.deferFeedReady()`；生命周期只用 `dy.onLifecycleChange`。
+- 无 `ctx.clip()`（`grep -rn 'ctx.clip\|\.clip(' douyin/` 不得命中运行时绘制代码）。
+- `grep -rn 'https\?://' douyin/`：运行时资源不得命中外链（SDK 文件除外）。
 
 ### 线上（合并 main 后由我部署 3044 再验）
 

@@ -1,6 +1,6 @@
 # BRIEF-web — Skytower 网页版（lane/web）
 
-你是本条车道的执行器，工作区是这个 git worktree 的根目录，当前分支 `lane/web`。你**只能改 `web/` 目录**（以及你自己的 `docs/DESIGN-web.md`、`docs/REPORT-web.md`，和 `docs/STATUS.md` 里的 web 行）；**不要碰 `douyin/`**，不要改 `docs/SPEC.md` 第 1 节。
+你是本条车道的执行器。工作区在服务器上：`/data/app/wt-skytower-web`（git worktree，分支 `lane/web`）。你**只能改 `web/` 目录**（以及 `docs/DESIGN-web.md`、`docs/REPORT-web.md`、`docs/STATUS.md` 里的 web 行）；**不要碰 `douyin/`**，不要改 `docs/SPEC.md`。
 
 ## 先读
 
@@ -13,7 +13,7 @@
 交付一个**完整可玩的竖屏像素风网页游戏**（纯静态、零构建依赖也可以，canvas 2D 即可）：
 
 - 核心玩法按 SPEC §1：不断向上跳/攀，平台是黄色「楼房块」，50 层天空变深蓝 + 云/雁阵/小飞机，60 层渐变暗紫 + 星星 + 双层大客机 + 平台摇晃幅度大幅增加（难度陡增），楼层大字提示，右上角音乐/音效/主菜单按钮，底部道具/得分。
-- 操作、失败条件、手感、生成曲线、道具、音效、是否用 Blender（Mac：`/Applications/Blender.app/Contents/MacOS/Blender`，可选，用了就提交脚本与产物并在 REPORT 写命令）——都按 SPEC §2 **你自己定**，写进 `docs/DESIGN-web.md` 并附理由。用户说"可以适当用 blender 优化建模"，你判断有增益就用。
+- 操作、失败条件、手感、生成曲线、道具、音效——都按 SPEC §2 **你自己定**，写进 `docs/DESIGN-web.md` 并附理由。服务器上没有 Blender（用户希望"适当用 blender 优化建模"，留到 Mac 可用的后续轮）；本轮纯程序化像素绘制/离线规则生成 sprite，在 REPORT 里列出适合交给 Blender 预渲染的素材清单。
 - 手机竖屏优先（390×844），桌面也正常；`?floor=N` 测试钩子；localStorage 最高层数。
 - 反过来当一次真实玩家走一遍：开局是否一眼会玩、有没有逻辑死路（例如平台生成不出可跳的下一块、卡在角落动不了、失败重开要确认框、60 层之后变成不可能通关……），修掉并写进 REPORT。
 
