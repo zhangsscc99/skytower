@@ -76,36 +76,24 @@ test('Feed only accepts an isolated tap inside the CTA',async({page})=>{
   expect(await state(page)).toMatchObject({floor:0,state:'swing',panel:null})
 })
 
-// The hook keeps moving while Chromium dispatches a tap. A late tap can
-// legitimately miss at high speed. Observe its full recovery before aiming again.
-async function buildOne(page, floor) {
-  for(let attempt=1;attempt<=4;attempt++){
-    await page.waitForFunction(()=>{
-      const g=skyline()
-      return g.state==='swing'&&Math.abs(g.hook.x-g.roof.x)<8
-    })
-    await page.touchscreen.tap(193,657)
-    await page.waitForFunction(n=>skyline().floor!==n||skyline().state==='miss',floor)
-    const g=await state(page)
-    if(g.state!=='miss'){
-      expect(g.floor).toBe(floor+1)
-      return g
-    }
-    expect(g.floor).toBe(floor)
-    expect(g.last.type).toBe('miss')
-    console.log('miss at',floor,'attempt',attempt)
-  }
-  throw new Error('Failed to build above '+floor)
+async function openStepped(page, route='/?scene=detail') {
+  await page.goto(route)
+  await page.waitForFunction(()=>window.hasFrame(),null,{polling:25})
+  return page.evaluate(()=>until(()=>true))
 }
 
 test('ten real taps, combo, residents and local best',async({page})=>{
-  await openDetail(page)
+  await stepFrames(page)
+  await openStepped(page)
   await pixels(page)
   // The windows start empty and light up with the combo.
   expect((await pixel(page,84,731))[0]).toBeLessThan(120)
   let perfect=0
   for(let n=1;n<=10;n++){
-    const g=await buildOne(page,n-1)
+    await page.evaluate(()=>until(g=>g.state==='swing'&&Math.abs(g.hook.x-g.roof.x)<6,50))
+    await page.touchscreen.tap(193,657)
+    const g=await page.evaluate(()=>until(g=>g.state!=='drop'))
+    expect(g.floor).toBe(n)
     expect(g.occupants).toBeGreaterThan(0)
     if(g.last.type==='perfect'){
       perfect++
@@ -119,38 +107,46 @@ test('ten real taps, combo, residents and local best',async({page})=>{
   const g=await state(page)
   console.log('tap',g.floor,g.people,'perfect',perfect)
   expect(perfect).toBeGreaterThan(0)
-  await page.reload()
-  await page.waitForFunction(()=>window.skyline?.()?.scene==='detail')
+  await openStepped(page)
   expect((await state(page)).best).toEqual({floor:10,people:g.people})
 })
 test('miss, keep building, topple on offsets and restart immediately',async({page})=>{
-  await openDetail(page)
+  await stepFrames(page)
+  await openStepped(page)
   expect(await state(page)).not.toHaveProperty('lives')
   expect(await page.evaluate(()=>[...labels])).toEqual(expect.arrayContaining(['危险','%']))
   for(let i=0;i<20;i++){
-    await page.waitForFunction(()=>skyline().state==='swing'&&Math.abs(skyline().hook.x-195)>86)
+    await page.evaluate(()=>until(g=>g.state==='swing'&&Math.abs(g.hook.x-195)>86,100))
     await page.mouse.click(155,580)
-    await page.waitForFunction(()=>skyline().state==='miss')
-    await page.waitForFunction(()=>skyline().state==='swing')
+    await page.evaluate(()=>{
+      until(g=>g.state==='miss',100)
+      until(g=>g.state==='swing',100)
+    })
     expect(await state(page)).toMatchObject({floor:0,danger:0,people:0})
   }
   console.log('20 misses', (await state(page)).state)
   for(let i=0;i<25;i++){
-    await page.waitForFunction(()=>{
-      const g=skyline(),dx=Math.abs(g.hook.x-g.roof.x)
-      return g.state==='swing'&&dx>=23&&dx<=29
-    })
+    await page.evaluate(()=>until(g=>{
+      const dx=Math.abs(g.hook.x-g.roof.x)
+      return g.state==='swing'&&dx>=23&&dx<=30
+    },30))
     await page.mouse.click(155,580)
-    await page.waitForFunction(()=>['settle','miss','collapse'].includes(skyline().state))
+    await page.evaluate(()=>until(g=>['settle','miss','collapse'].includes(g.state)))
     if((await state(page)).state==='collapse')break
   }
   const fallen=await state(page)
   expect(fallen).toMatchObject({state:'collapse',danger:100})
   expect(fallen.floor).toBeGreaterThan(0)
   expect(fallen.best).toEqual({floor:fallen.floor,people:fallen.people})
-  await page.waitForTimeout(850)
-  expect((await state(page)).state).toBe('collapse')
-  await page.waitForFunction(()=>skyline().state==='gameover')
+  const midway=await page.evaluate(()=>{
+    for(let i=0;i<17;i++)until(()=>true,50)
+    return skyline().state
+  })
+  expect(midway).toBe('collapse')
+  await page.evaluate(()=>{
+    until(g=>g.state==='gameover')
+    window.requestAnimationFrame=window.nativeFrame
+  })
   expect(await page.evaluate(()=>[...labels])).toEqual(expect.arrayContaining([
     '塔倒了！','建造层数','入住人数','最高层数','最多住户','重新盖楼'
   ]))
@@ -173,10 +169,30 @@ test('miss, keep building, topple on offsets and restart immediately',async({pag
   expect(elapsed).toBeLessThan(300)
   expect(await state(page)).toMatchObject({danger:0,tilt:0,people:0,floor:0,score:0,combo:0,timer:0,last:null,best:fallen.best})
 })
+// Step the placement scenarios on the actual RAF loop with fixed timestamps.
+// This controls timing only. Every release still needs a browser input event.
+// Restore native RAF at gameover, before measuring wall-clock restart latency.
+async function stepFrames(page) {
+  await page.addInitScript(()=>{
+    window.nativeFrame=window.requestAnimationFrame
+    let next, now=0
+    window.requestAnimationFrame=fn=>{ next=fn; return 1 }
+    window.until=(match,step=40)=>{
+      for(let i=0;i<200;i++){
+        next(now+=step)
+        const g=skyline()
+        if(match(g))return g
+      }
+      throw new Error('Expected frame never appeared')
+    }
+    window.hasFrame=()=>!!next
+  })
+}
+
 test('city, airplane and starlight canvas samples',async({page})=>{
+  await stepFrames(page)
   for(const [floor,stage] of [[49,'city'],[50,'blue'],[55,'blue'],[59,'blue'],[60,'stars']]){
-    await openDetail(page,'/?floor='+floor)
-    const g=await state(page)
+    const g=await openStepped(page,'/?floor='+floor)
     expect(g).toMatchObject({stage,floor})
     if([50,60].includes(floor)){
       expect(g.banner).toBeGreaterThan(0)
@@ -191,10 +207,27 @@ test('city, airplane and starlight canvas samples',async({page})=>{
     else expect(r>=34&&green<28&&b>40&&b<69).toBeTruthy()
     if(floor===49||floor===59){
       const key=floor===49?'blue':'purple'
-      const landed=await buildOne(page,floor)
-      expect(landed.banner).toBeGreaterThan(0)
-      expect(landed[key]).toBeLessThan(1)
-      await page.waitForFunction(k=>skyline()[k]===1,key)
+      expect(g[key]).toBe(0)
+      await page.evaluate(()=>until(g=>Math.abs(g.hook.x-g.roof.x)<6,25))
+      await page.touchscreen.tap(193,657)
+      const samples=await page.evaluate(k=>{
+        const values=[]
+        const first=until(g=>g.state!=='drop')
+        until(g=>{ values.push(g[k]); return g[k]===1 })
+        return {first,values}
+      },key)
+      expect(samples.first.floor).toBe(floor+1)
+      expect(samples.first.banner).toBeGreaterThan(0)
+      expect(samples.first[key]).toBeLessThan(.1)
+      expect(samples.values.length).toBeGreaterThan(30)
+      let previous=samples.first[key]
+      for(const value of samples.values){
+        expect(value).toBeGreaterThan(previous)
+        expect(value-previous).toBeLessThan(.04)
+        previous=value
+      }
+      expect(previous).toBe(1)
+      console.log('transition',floor+1,samples.values.length,'frames')
       expect(await page.evaluate(()=>[...labels])).toContain((floor+1)+'层')
       expect((await state(page)).best).toEqual({floor:0,people:0})
     }
@@ -211,8 +244,9 @@ test('hash entry, help, pause controls and resume',async({page})=>{
   await page.mouse.click(249,451)
   expect(await state(page)).toMatchObject({panel:'pause',sound:false,music:true})
   await page.touchscreen.tap(195,540)
+  await page.evaluate(()=>addEventListener('pointerdown',()=>{window.onRelease=skyline().state},{once:true}))
   await page.touchscreen.tap(180,540)
-  expect((await state(page)).state).toBe('drop')
+  expect(await page.evaluate(()=>window.onRelease)).toBe('drop')
 })
 for (const scene of ['feed','detail']) test('five second main thread budget '+scene,async({page})=>{
   if (scene==='detail') await openDetail(page)
