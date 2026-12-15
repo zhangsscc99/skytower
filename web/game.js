@@ -1,6 +1,7 @@
 'use strict'
 const Tower = (() => {
-  const WIDTH = 68, HEIGHT = 73, PERFECT = 10, WINDOW = 4, LIVES = 3
+  const WIDTH = 68, HEIGHT = 73, PERFECT = 10, WINDOW = 4
+  const SETTLE = .41, COLLAPSE = 1.35
   const clamp = (x, a=0, b=1) => Math.min(b, Math.max(a, x))
   const smooth = t => clamp(t)**2 * (3 - 2 * clamp(t))
   const speed = n => Math.min(2.85, 1.22 + .020 * n)
@@ -20,7 +21,7 @@ const Tower = (() => {
   function create(floor=0) {
     floor = clamp(Math.floor(Number(floor)) || 0, 0, 9999)
     return {
-      floor, people:floor*4, score:floor*10, lives:LIVES, t:0, phase:.58, state:'swing',
+      floor, people:floor*4, score:floor*10, danger:0, t:0, phase:.58, state:'swing',
       combo:0, timer:0, tilt:0, kick:0, bias:0, scroll:0, pan:0,
       blocks:Array.from({length:Math.min(floor+1,10)},(_,i)=>({x:0,n:floor-i})),
       skyTime:0,blue:floor>=50?1:0, purple:floor>=60?1:0,
@@ -33,8 +34,11 @@ const Tower = (() => {
     const y=377 + 8*Math.sin(g.t*.92) - x*x/740
     return {x:195+x, y, angle:-Math.atan2(x,y)}
   }
+  function sway(g) {
+    return amplitude(g.floor) + g.danger * (.1 + .001 * Math.min(60,g.floor))
+  }
   function roof(g) {
-    const a = amplitude(g.floor), wave = Math.sin(g.t*(g.floor>=60?2.06:1.58))
+    const a = sway(g), wave = Math.sin(g.t*(g.floor>=60?2.06:1.58))
     const impulse = g.kick * Math.sin(g.age*12) * Math.exp(-g.age*3.3)
     return {x:195+g.bias+g.pan+wave*a+impulse, y:512+g.scroll,
       angle:g.tilt + wave*a*.0032 + impulse*.004}
@@ -45,12 +49,26 @@ const Tower = (() => {
     g.fall={...hook(g),vy:0,elapsed:0}
     return true
   }
+  // Opposing offsets can balance the lean, but both weaken the stack.
+  function balance(g, shift) {
+    if (!shift) {
+      const repaired=Math.max(0,g.danger-14)
+      g.tilt=repaired ? g.tilt*repaired/g.danger : 0
+      g.danger=repaired
+      return
+    }
+    const offset=(Math.abs(shift)-PERFECT)/(WIDTH/2-PERFECT)
+    const height=(1+.005*Math.min(g.floor,60))*(g.floor>=60?1.8:1)
+    const load=22*offset*height
+    g.danger=Math.min(100,g.danger+load)
+    g.tilt=clamp(g.tilt+Math.sign(shift)*load*.0016,-.16,.16)
+  }
   function land(g, dx) {
     const type = classify(dx)
     g.age=0
     g.last={type, dx, count:0}
     if (type==='miss') {
-      g.lives--
+      g.kick=0 // Resetting age must not replay the previous impact.
       g.combo=g.timer=0
       g.state='miss'
       g.fall.dir=Math.sign(dx)
@@ -78,13 +96,13 @@ const Tower = (() => {
     g.pan-=g.bias
     g.scroll=HEIGHT
     g.kick=shift*.72
-    g.tilt=clamp(g.tilt*.56+shift*.0027,-.112,.112)
-    g.state='settle'
+    balance(g,shift)
+    g.state=g.danger>=100?'collapse':'settle'
     g.fall=null
     for(let i=0;i<2;i++) g.residents.push({side:i?1:-1,born:g.t+i*.14,n:g.floor})
   }
   function step(g, dt) {
-    if(g.state==='over') return
+    if(g.state==='gameover') return
     g.t+=dt
     g.skyTime+=dt
     g.age+=dt
@@ -111,17 +129,21 @@ const Tower = (() => {
       f.x+=f.dir*245*dt
       f.angle+=f.dir*dt*5
       f.y+=dt*(250+1400*g.age)
-      if(g.age>=.72) g.state=g.lives?'swing':'over'
-    } else if(g.state==='settle') {
-      const progress=smooth(g.age/.41)
+      if(g.age>=.72) {
+        g.fall=null
+        g.state='swing'
+      }
+    } else if(g.state==='settle'||g.state==='collapse') {
+      const progress=smooth(g.age/SETTLE)
       g.scroll=HEIGHT*(1-progress)
       g.pan*=Math.exp(-dt*12)
-      if(g.age>=.41) {
+      if(g.age>=SETTLE) {
         g.pan=0
-        g.state='swing'
+        if(g.state==='settle') g.state='swing'
+        else if(g.age>=SETTLE+COLLAPSE) g.state='gameover'
       }
     }
   }
-  return {WIDTH,HEIGHT,WINDOW,LIVES,PERFECT,clamp,smooth,speed,amplitude,stage,classify,create,hook,roof,release,step,records}
+  return {WIDTH,HEIGHT,WINDOW,SETTLE,COLLAPSE,PERFECT,clamp,smooth,speed,amplitude,sway,stage,classify,create,hook,roof,release,step,records}
 })()
 if(typeof module!=='undefined') module.exports=Tower

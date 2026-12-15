@@ -10,13 +10,32 @@ const pixel=(page,x=12,y=98)=>page.evaluate(([x,y])=>{
 let errors
 test.beforeEach(async({page})=>{
   errors=[]
+  page.on('request',r=>{
+    const url=new URL(r.url())
+    if(url.origin!=='http:'+'//127.0.0.1:4310'&&!['file:','data:'].includes(url.protocol))
+      errors.push('external request '+url)
+  })
+  // Observe the actual text drawn on the HUD, including its offscreen cache.
+  await page.addInitScript(()=>{
+    window.labels=new Set()
+    const ctx=CanvasRenderingContext2D.prototype,draw=ctx.fillText
+    ctx.fillText=function(text,...args){
+      labels.add(text)
+      return draw.call(this,text,...args)
+    }
+  })
   page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text())})
   page.on('pageerror',e=>errors.push(e.message))
 })
-test.afterEach(()=>expect(errors).toEqual([]))
+test.afterEach(async({page})=>{
+  expect(errors).toEqual([])
+  expect(await page.evaluate(()=>[...labels].join(' '))).not.toMatch(/命|次数|掉落三次|[−-]1/)
+})
 
 test('ten real taps, combo, residents and local best',async({page})=>{
   await page.goto('/')
+  // The windows start empty and light up with the combo.
+  expect((await pixel(page,84,731))[0]).toBeLessThan(120)
   let perfect=0
   for(let n=1;n<=10;n++){
     await page.waitForFunction(()=>{
@@ -32,6 +51,7 @@ test('ten real taps, combo, residents and local best',async({page})=>{
       perfect++
       expect(g.timer).toBeGreaterThan(0)
       expect(g.combo).toBeGreaterThanOrEqual(1)
+      expect((await pixel(page,84,731-24*(Math.min(3,g.combo)-1)))[0]).toBeGreaterThan(210)
       const [r,green,b]=await pixel(page,134,48)
       expect(r>220&&green>190&&b<180).toBeTruthy()
     }
@@ -42,15 +62,37 @@ test('ten real taps, combo, residents and local best',async({page})=>{
   await page.reload()
   expect((await state(page)).best).toEqual({floor:10,people:g.people})
 })
-test('three misses, game over and visible immediate restart',async({page})=>{
+test('miss, keep building, topple on offsets and restart immediately',async({page})=>{
   await page.goto('/')
-  for(let i=2;i>=0;i--){
+  expect(await state(page)).not.toHaveProperty('lives')
+  expect(await page.evaluate(()=>[...labels])).toEqual(expect.arrayContaining(['危险','%']))
+  for(let i=0;i<3;i++){
     await page.waitForFunction(()=>skyline().state==='swing'&&Math.abs(skyline().hook.x-195)>86)
     await page.mouse.click(155,580)
     await page.waitForFunction(()=>skyline().state==='miss')
-    expect((await state(page)).lives).toBe(i)
+    await page.waitForFunction(()=>skyline().state==='swing')
+    expect(await state(page)).toMatchObject({floor:0,danger:0,people:0})
   }
-  await page.waitForFunction(()=>skyline().state==='over')
+  for(let i=0;i<25;i++){
+    await page.waitForFunction(()=>{
+      const g=skyline(),dx=Math.abs(g.hook.x-g.roof.x)
+      return g.state==='swing'&&dx>=23&&dx<=29
+    })
+    await page.mouse.click(155,580)
+    await page.waitForFunction(()=>['settle','miss','collapse'].includes(skyline().state))
+    if((await state(page)).state==='collapse')break
+  }
+  const fallen=await state(page)
+  expect(fallen).toMatchObject({state:'collapse',danger:100})
+  expect(fallen.floor).toBeGreaterThan(0)
+  expect(fallen.best).toEqual({floor:fallen.floor,people:fallen.people})
+  await page.waitForTimeout(850)
+  expect((await state(page)).state).toBe('collapse')
+  await page.waitForFunction(()=>skyline().state==='gameover')
+  expect(await page.evaluate(()=>[...labels])).toEqual(expect.arrayContaining([
+    '塔倒了！','建造层数','入住人数','最高层数','最多住户','重新盖楼'
+  ]))
+  console.log('collapse',fallen.floor,fallen.people)
   await page.evaluate(()=>{
     window.restartPaint=new Promise(resolve=>{
       addEventListener('pointerdown',e=>{
@@ -67,10 +109,10 @@ test('three misses, game over and visible immediate restart',async({page})=>{
   console.log('restart ms',elapsed.toFixed(1),'round trip',(performance.now()-start).toFixed(1))
   expect(after).toBe('swing')
   expect(elapsed).toBeLessThan(300)
-  expect(await state(page)).toMatchObject({lives:3,people:0,floor:0,score:0})
+  expect(await state(page)).toMatchObject({danger:0,tilt:0,people:0,floor:0,score:0,combo:0,timer:0,last:null,best:fallen.best})
 })
 test('city, airplane and starlight canvas samples',async({page})=>{
-  for(const [floor,stage] of [[49,'city'],[50,'blue'],[59,'blue'],[60,'stars']]){
+  for(const [floor,stage] of [[49,'city'],[50,'blue'],[55,'blue'],[59,'blue'],[60,'stars']]){
     await page.goto('/?floor='+floor)
     const g=await state(page)
     expect(g).toMatchObject({stage,floor})
@@ -88,6 +130,7 @@ test('direct file, help, pause controls and keyboard',async({page})=>{
   await page.goto(pathToFileURL(resolve('index.html')).href)
   await page.mouse.click(26,48)
   expect((await state(page)).panel).toBe('help')
+  expect(await page.evaluate(()=>[...labels].join(' '))).toContain('塔倒了才结束')
   await page.mouse.click(200,539)
   await page.mouse.click(308,799)
   await page.mouse.click(110,452)

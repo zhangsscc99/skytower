@@ -384,11 +384,20 @@ const Paint = (canvas) => {
   const base=cache(76,144,()=>group(38,1,0,1,lobby))
   const cap=cache(74,88,()=>group(37,11,0,1,()=>floorBlock(true)))
   function building(g) {
+    if(g.state==='gameover')return
     const goal=roof(g),t=g.t
-    group(goal.x,goal.y,goal.angle,1,()=>{
+    const p=g.state==='collapse'?clamp((g.age-Tower.SETTLE)/Tower.COLLAPSE):0
+    const dir=Math.sign(g.tilt||g.last?.dx||1)
+    // Rotate about a lower floor, then let the joints separate as the tower falls.
+    const pivot=Math.min(3,g.floor), px=g.blocks[pivot].x, py=pivot*HEIGHT
+    const turn=dir*1.55*p*p, split=clamp((p-.36)/.64)**2
+    const x=goal.x+px*(1-Math.cos(turn))+py*Math.sin(turn)
+    const y=goal.y+py*(1-Math.cos(turn))-px*Math.sin(turn)+380*split
+    group(x,y,goal.angle+turn,1,()=>{
       for(let i=g.blocks.length-1;i>=0;i--){
         const b=g.blocks[i]
-        group(b.x,i*HEIGHT,0,1,()=>{
+        const slip=(seed(b.n+1)-.5)*split
+        group(b.x+slip*145,i*(HEIGHT+split*20),slip*2,1,()=>{
           if(!b.n)base(-38,HEIGHT-1)
           if(i===0)cap(-37,-11)
           else facade(-36,-1)
@@ -399,6 +408,7 @@ const Paint = (canvas) => {
           }
         })
       }
+      if(p>0)return
       for(const r of g.residents) {
         const a=t-r.born,side=r.side
         if(a<0||a>=2.4)continue
@@ -432,10 +442,21 @@ const Paint = (canvas) => {
         })
       }
     })
+    if(p>.32) {
+      const plume=(p-.32)/.68
+      fade(Math.sin(plume*Math.PI)*.85,()=>{
+        for(let j=0;j<22;j++){
+          const x=195+(seed(j+5)-.5)*(100+plume*380)
+          const y=813-plume*(65+seed(j+42)*180)
+          circle(x,y,(14+seed(j+7)*28)*plume,j%2?'#fff0c9':'#dfc094')
+        }
+      })
+    }
   }
   function crane(g) {
     const h=hook(g),f=g.fall
     let pull=0
+    if(g.state==='collapse'||g.state==='gameover')pull=1
     if(g.state==='drop')pull=smooth(f.elapsed/.28)
     if(g.state==='miss')pull=1-smooth((g.age-.42)/.3)
     if(g.state==='settle')pull=1-smooth((g.age-.13)/.28)
@@ -515,6 +536,7 @@ const Paint = (canvas) => {
   }
   function feedback(g) {
     const {floor:n,age,last,t}=g
+    if(g.state==='collapse'||g.state==='gameover')return
     if(g.banner>0){
       const p=2.3-g.banner, lift=smooth((p-.32)/.35)
       fade(g.banner*2,()=>group(289,450-193*lift,0,.81+.10*smooth(p/.18)+Math.sin(clamp(p/.32)*Math.PI)*.19,()=>{
@@ -524,7 +546,7 @@ const Paint = (canvas) => {
       }))
     } else if(last&&age<1.03) {
       const miss=last.type==='miss',perfect=last.type==='perfect'
-      const msg=miss?'掉落  −1':(perfect?(g.combo>1?g.combo+' 连击':'完美！'):'入住')+'  +'+last.count
+      const msg=miss?'掉落！':(perfect?(g.combo>1?g.combo+' 连击':'完美！'):'入住')+'  +'+last.count
       fade((1.03-age)*3.5,()=>group(195,450-35*age,0,1+.14*Math.sin(Math.PI*clamp(age/.2)),()=>{
         label(msg,0,0,25,miss?'#ff8453':perfect?'#ffea47':'#fff9e7','#562908',4)
       }))
@@ -549,7 +571,7 @@ const Paint = (canvas) => {
   let hudKey
   document.fonts.addEventListener('loadingdone',()=>{hudKey=null})
   function hud(g) {
-    const key=[g.floor,g.people,g.score,g.lives,document.fonts.status].join('/')
+    const key=[g.floor,g.people,Math.floor(g.danger),Math.min(3,g.combo),document.fonts.status].join('/')
     if(key!==hudKey){
       hudKey=key
       cache(390,258,()=>{
@@ -572,14 +594,17 @@ const Paint = (canvas) => {
     box(88,43,195,11,gradient(43,54,'#52270a','#783d0e'),1)
     for(let i=0;i<19;i++)shape('#ffb43820',89+i*10,54,94+i*10,43,99+i*10,43,94+i*10,54)
     star(81,48,19,.2)
-    const score=String(g.score)
-    number(score,333,48,Math.min(21,84/score.length),'#fffbe6','#50260f')
+    const color=g.danger>=75?'#ff754d':g.danger>=50?'#ffdf55':'#fffbe6'
+    const risk=String(Math.floor(g.danger)), inset=(3-risk.length)*7
+    label('危险',307+inset,48,14,color,'#50260f',3)
+    number(risk,346,48,16,color,'#50260f')
+    label('%',376-inset,49,14,color,'#50260f',3)
     c.translate(0,-586)
     for(const [x,w] of [[10,59],[277,103]])box(x,704,w,38,ink,9,'#102f4099',1.4)
     const floor=String(g.floor).padStart(3,'0'), pop=String(g.people).padStart(5,'0')
     number(floor,40,723,Math.min(17,53/floor.length))
     for(let i=0;i<3;i++) {
-      const y=721-24*i,lit=i<g.lives
+      const y=721-24*i,lit=i<g.combo
       box(74,y,22,21,ink,5)
       box(76.5,y+2.5,17,16,lit?gradient(y,y+20,'#ffe560','#ff982b'):'#52676e',3.5)
       if(lit) {
@@ -596,7 +621,7 @@ const Paint = (canvas) => {
   }
   function overlay(ui,g) {
     const {panel,best}=ui
-    const over=g.state==='over',help=panel==='help'
+    const over=g.state==='gameover',help=panel==='help'
     box(0,0,390,844,'#09182b92')
     box(42,246,306,356,'#342422',19,'#281c1b',3)
     box(42,240,306,356,'#ffbd38',19,'#603019',3)
@@ -604,7 +629,7 @@ const Paint = (canvas) => {
     box(66,272,258,49,'#203d46',10)
     star(87,295,14,-.24)
     star(303,295,14,.24)
-    label(over?'本次成绩':help?'盖楼指南':'已暂停',195,296,26,'#ffdf55')
+    label(over?'塔倒了！':help?'盖楼指南':'已暂停',195,296,26,'#ffdf55')
     if(over){
       const rows=[['建造层数',g.floor],['入住人数',g.people],['最高层数',best.floor],['最多住户',best.people]]
       rows.forEach(([name,n],i)=>{
@@ -613,15 +638,15 @@ const Paint = (canvas) => {
         number(n,259,y,17,i<2?'#c05111':'#325668')
       })
     } else if(help) {
-      for(const [i,s] of ['对准楼顶，轻点松钩','完美对齐，点亮星条','连续完美，更多住户入住','悬空过半会掉落','掉落三次，挑战结束'].entries())
-        label(s,195,352+32*i,17,'#55311b')
+      for(const [i,s] of ['对准楼顶，轻点松钩','悬空过半会掉落，接着盖','落偏越多，危险越高','完美对齐，降低危险','连续完美，更多住户入住','危险达 100%，塔倒了才结束'].entries())
+        label(s,195,343+28*i,17,'#55311b')
     } else {
       label('第 '+g.floor+' 层',195,356,23,'#55311b')
       label('住户 '+g.people+'    得分 '+g.score,195,395,17,'#55311b')
       button(75,433,113,45,'音效 '+(ui.sound?'开':'关'),17)
       button(202,433,113,45,'音乐 '+(ui.music?'开':'关'),17)
     }
-    button(90,514,210,51,over?'再盖一次':help?'知道了':'继续盖楼',21,true)
+    button(90,514,210,51,over?'重新盖楼':help?'知道了':'继续盖楼',21,true)
   }
   return function draw(g,ui) {
     c.setTransform(canvas.width/390,0,0,canvas.height/844,0,0)
@@ -631,6 +656,6 @@ const Paint = (canvas) => {
     crane(g)
     feedback(g)
     hud(g)
-    if(g.state==='over'||ui.panel)overlay(ui,g)
+    if(g.state==='gameover'||ui.panel)overlay(ui,g)
   }
 }

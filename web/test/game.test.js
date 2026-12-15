@@ -1,6 +1,6 @@
 const test=require('node:test')
 const assert=require('node:assert/strict')
-const {create,hook,roof,step,release,classify,stage,speed,amplitude,records,smooth}=require('../game')
+const {create,hook,roof,step,release,classify,stage,speed,amplitude,sway,records,smooth}=require('../game')
 
 function run(g,time){
   for(let i=0;i<Math.round(time*120);i++)step(g,1/120)
@@ -24,8 +24,8 @@ test('hook moves faster with altitude and covers every stable target',()=>{
       step(g,.01)
       positions.push(hook(g).x)
     }
-    assert.ok(Math.min(...positions)<195-27-amplitude(n))
-    assert.ok(Math.max(...positions)>195+27+amplitude(n))
+    assert.ok(Math.min(...positions)<195-27-sway({...g,danger:100}))
+    assert.ok(Math.max(...positions)>195+27+sway({...g,danger:100}))
   }
 })
 
@@ -76,22 +76,133 @@ test('offset is preserved after camera movement and shakes the tower',()=>{
   assert.equal(g.scroll,0)
 })
 
-test('three failed attempts, frozen game over and a fresh round',()=>{
+test('no life counter and repeated misses never affect the tower',()=>{
   const g=create()
-  for(const left of [2,1,0]) {
-    drop(g,307)
+  assert.ok(!('lives' in g))
+  assert.ok(!('LIVES' in require('../game')))
+  drop(g,222)
+  run(g,.7)
+  const {floor,people,score,tilt,danger}=g
+  assert.ok(danger>0)
+  for(let i=0;i<40;i++){
+    drop(g,i%2?65:325)
     assert.equal(g.state,'miss')
-    run(g,1)
-    assert.equal(g.lives,left)
-    assert.equal(g.floor,0)
-    assert.equal(g.people,0)
+    assert.equal(g.last.count,0)
+    assert.equal(g.kick,0)
+    run(g,.8)
+    assert.equal(g.state,'swing')
+    assert.equal(g.fall,null)
+    assert.deepEqual([g.floor,g.people,g.score,g.tilt,g.danger],[floor,people,score,tilt,danger])
   }
-  assert.equal(g.state,'over')
-  assert.equal(release(g),false)
-  const t=g.t
-  run(g,3)
-  assert.equal(g.t,t)
-  assert.equal(create().lives,3)
+  drop(g,roof(g).x)
+  assert.equal(g.floor,2)
+  assert.equal(g.last.type,'perfect')
+  console.log('40 misses',floor,people,danger.toFixed(2),'then',g.floor,g.last.type)
+})
+
+test('misses at high altitude and red danger never push the tower over',()=>{
+  const g=create(60)
+  for(let i=0;i<200&&g.danger<80;i++){
+    drop(g,roof(g).x+18)
+    run(g,.8)
+  }
+  assert.equal(g.state,'swing')
+  assert.ok(g.danger>=80)
+  const {floor,people,danger,tilt}=g
+  for(let i=0;i<1000;i++){
+    drop(g,i%2?65:325)
+    assert.equal(g.state,'miss')
+    run(g,.8)
+    assert.equal(g.state,'swing')
+  }
+  assert.deepEqual([g.floor,g.people,g.danger,g.tilt],[floor,people,danger,tilt])
+  console.log('1000 high misses',g.floor,g.people,g.danger.toFixed(2),g.state)
+})
+
+test('larger offsets add more danger, perfect hits straighten the tower',()=>{
+  const small=create(),g=create()
+  drop(small,207)
+  drop(g,225)
+  assert.ok(g.danger>small.danger)
+  for(let i=0;i<3;i++){
+    run(g,.7)
+    drop(g,roof(g).x+27)
+    assert.equal(g.last.type,'normal')
+  }
+  const peak=g.danger
+  assert.ok(peak>50)
+  while(g.danger>0){
+    const {danger,tilt}=g
+    run(g,1.5)
+    drop(g,roof(g).x)
+    assert.equal(g.last.type,'perfect')
+    assert.equal(g.danger,Math.max(0,danger-14))
+    assert.ok(Math.abs(g.tilt)<Math.abs(tilt))
+  }
+  assert.equal(Math.abs(g.tilt),0)
+  assert.equal(sway(g),amplitude(g.floor))
+  console.log('recovery',peak.toFixed(2),'to',g.danger,'in',g.combo,'perfect hits')
+})
+
+test('same-side offsets increase tilt and sway until collapse, then gameover',()=>{
+  for(const sign of [-1,1]){
+    const g=create(),storage={getItem(){return this.value},setItem(k,v){this.value=v}}
+    for(let i=0;i<15;i++){
+      const {danger,tilt}=g, before=sway(g)
+      drop(g,roof(g).x+sign*26)
+      assert.equal(g.last.type,'normal')
+      assert.ok(g.danger>danger)
+      assert.ok(sign*g.tilt>sign*tilt)
+      assert.ok(sway(g)>before)
+      if(g.state==='collapse')break
+      run(g,1)
+      assert.equal(g.state,'swing')
+    }
+    assert.equal(g.danger,100)
+    assert.equal(g.state,'collapse')
+    assert.equal(release(g),false)
+    run(g,1)
+    assert.equal(g.state,'collapse')
+    run(g,1)
+    assert.equal(g.state,'gameover')
+    assert.equal(release(g),false)
+    const t=g.t
+    run(g,3)
+    assert.equal(g.t,t)
+    records(storage,g.floor,g.people)
+    const fresh=create()
+    assert.deepEqual([fresh.floor,fresh.people,fresh.danger,fresh.tilt,fresh.combo],[0,0,0,0,0])
+    assert.deepEqual(records(storage,fresh.floor,fresh.people),{floor:g.floor,people:g.people})
+    console.log('offset',sign*26,'collapse floor',g.floor,'people',g.people)
+  }
+})
+
+test('same error costs more from the 60th placement',()=>{
+  const a=create(58),b=create(59)
+  drop(a,225)
+  drop(b,225)
+  assert.ok(Math.abs(a.last.dx-b.last.dx)<.2)
+  assert.ok(b.danger>a.danger*1.75)
+})
+
+test('seeded random release times topple the tower in finite play',()=>{
+  let seed=42
+  const floors=[]
+  for(let round=0;round<100;round++){
+    const g=create()
+    for(let attempt=0;attempt<1500&&g.state==='swing';attempt++){
+      seed=(Math.imul(1664525,seed)+1013904223)>>>0
+      run(g,seed/2**32*2.5)
+      release(g)
+      run(g,1.2)
+    }
+    assert.equal(g.state,'collapse')
+    run(g,1.2)
+    assert.equal(g.state,'gameover')
+    floors.push(g.floor)
+  }
+  floors.sort((a,b)=>a-b)
+  console.log('random',floors.length,'min',floors[0],'median',(floors[49]+floors[50])/2,'max',floors.at(-1))
 })
 
 test('50 and 60 are exact thresholds and direct entry uses settled palettes',()=>{
@@ -134,11 +245,13 @@ test('separate records survive reload, corrupt or inaccessible storage',()=>{
   assert.deepEqual(records(null,9,10),{floor:9,people:10})
 })
 
-test('100 floors without teleporting, using only the visible centers',()=>{
+function track(lead){
   const g=create()
-  let normal=0,perfect=0
-  for(let i=0;i<120*240&&g.floor<100;i++){
-    if(g.state==='swing'&&Math.abs(roof(g).x-hook(g).x)<3)release(g)
+  let normal=0,perfect=0,previous=roof(g).x
+  for(let i=0;i<120*240&&g.floor<100&&g.state!=='gameover';i++){
+    const x=roof(g).x, target=x+lead*120*(x-previous)
+    previous=x
+    if(g.state==='swing'&&Math.abs(target-hook(g).x)<3)release(g)
     const prev=g.floor
     step(g,1/120)
     if(g.floor!==prev){
@@ -147,9 +260,17 @@ test('100 floors without teleporting, using only the visible centers',()=>{
     }
     assert.ok(g.blocks.length<=10)
   }
-  assert.equal(g.floor,100)
-  assert.equal(g.lives,3)
   assert.ok(normal>0&&perfect>0)
   assert.equal(g.purple,1)
-  console.log('simulation',g.t.toFixed(3),g.floor,g.people,normal,perfect)
+  console.log('tracking',lead,g.t.toFixed(3),g.floor,g.people,normal,perfect)
+  return g
+}
+
+test('tracking current center risks collapse, anticipating sway can reach 100',()=>{
+  const direct=track(0)
+  assert.equal(direct.state,'gameover')
+  assert.ok(direct.floor>=60)
+  const ahead=track(.125)
+  assert.equal(ahead.floor,100)
+  assert.ok(ahead.danger<100)
 })

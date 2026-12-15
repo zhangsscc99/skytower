@@ -27,17 +27,22 @@
     osc.stop(start+duration)
   }
   function onImpact() {
+    if(g.last.type==='miss')return
     if(!g.demo) {
       ui.best=Tower.records(storage,Math.max(g.floor,ui.best.floor),Math.max(g.people,ui.best.people))
     }
     if(ui.sound) {
-      const notes=g.last.type==='perfect'?[523,659,784,1047]:
-        g.last.type==='normal'?[293,440]:g.lives?[196,131]:[330,262,196,131]
+      if(g.state==='collapse'){
+        const rumble=[196,147,98,73,49]
+        rumble.forEach((hz,i)=>tone(hz,.55,.32+i*.17,.08))
+        return
+      }
+      const notes=g.last.type==='perfect'?[523,659,784,1047]:[293,440]
       notes.forEach((hz,i)=>tone(hz,.24,i*.071))
     }
   }
   function frame(now) {
-    if(!ui.panel&&g.state!=='over') {
+    if(!ui.panel&&g.state!=='gameover') {
       let dt=Math.min(.1,(now-(previous??now))/1000)
       const was=g.last
       while(dt>0){
@@ -73,9 +78,9 @@
   function act(x,y,key=false) {
     const inside=(l,t,r,b)=>x>=l&&x<=r&&y>=t&&y<=b
     unlock()
-    if(g.state==='over'||ui.panel) {
+    if(g.state==='gameover'||ui.panel) {
       if(key||inside(80,502,310,582)){
-        if(g.state==='over'){
+        if(g.state==='gameover'){
           g=Tower.create()
           nextBeat=0
         }
@@ -103,18 +108,18 @@
     if(e.code==='Space'||e.key==='Enter') {
       e.preventDefault()
       act(195,440,true)
-    } else if(g.state!=='over'&&['Escape','p','P','?'].includes(e.key))
+    } else if(g.state!=='gameover'&&['Escape','p','P','?'].includes(e.key))
       panel(ui.panel?null:e.key==='?'?'help':'pause')
   })
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden&&!ui.panel&&g.state!=='over')panel('pause')
+    if(document.hidden&&!ui.panel&&g.state!=='gameover')panel('pause')
   })
   addEventListener('resize',resize)
   resize()
   document.fonts.ready.then(()=>draw(g,ui))
   requestAnimationFrame(frame)
   window.skyline=()=>({
-    floor:g.floor,score:g.score,people:g.people,lives:g.lives,combo:g.combo,timer:g.timer,
+    floor:g.floor,score:g.score,people:g.people,danger:g.danger,tilt:g.tilt,combo:g.combo,timer:g.timer,
     state:g.state,stage:Tower.stage(g.floor),blue:g.blue,purple:g.purple,
     hook:Tower.hook(g),roof:Tower.roof(g),last:g.last&&{...g.last},banner:g.banner,
     occupants:g.residents.length,panel:ui.panel,best:{...ui.best},sound:ui.sound,music:ui.music
