@@ -25,21 +25,6 @@ function signalFeedReadyOnce() {
   }
 }
 
-// 尝试注册随包中文字体（零外链）
-if (typeof FontFace === 'function' && document.fonts) {
-  try {
-    const face = new FontFace('NotoSansSCSubset', 'url(fonts/NotoSansSC-Subset.ttf)');
-    face
-      .load()
-      .then((loaded) => {
-        document.fonts.add(loaded);
-      })
-      .catch(() => {});
-  } catch {
-    // 回退系统字体
-  }
-}
-
 function parseDevQuery() {
   const params = new URLSearchParams(window.location.search);
   const hash = (window.location.hash || '').toLowerCase();
