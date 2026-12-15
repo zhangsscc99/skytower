@@ -1,3 +1,5 @@
+DONE sha=74049f2ca6843ed4fdd2efe17a51f3d0900566f3
+
 # Skytower Web 端交付报告（REPORT-web）
 
 ## 1. 本轮交付内容
