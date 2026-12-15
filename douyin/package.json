@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "serve": "node scripts/serve.mjs",
+    "render-audio": "node scripts/render-audio.mjs",
+    "sync": "node scripts/sync-shared.mjs"
+  }
+}
