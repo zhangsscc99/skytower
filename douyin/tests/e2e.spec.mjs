@@ -209,3 +209,55 @@ test('失败 -> 重开耗时 < 300ms 且按钮交互零报错', async ({ page })
   expect(restarted.lastRestartCostMs).toBeLessThan(50);
   expect(errors).toEqual([]);
 });
+
+test('Feed 忽略长按和拖回原点，只接受独立单击', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.__SKYTOWER_DEBUG__?.getState()?.ctaRect);
+  const state = () => page.evaluate(() => window.__SKYTOWER_DEBUG__.getState());
+  const { ctaRect } = await state();
+  const x = (ctaRect.left + ctaRect.right) / 2;
+  const y = (ctaRect.top + ctaRect.bottom) / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.waitForTimeout(550);
+  await page.mouse.up();
+  await page.mouse.down();
+  await page.mouse.move(x + 50, y);
+  await page.mouse.move(x, y);
+  await page.mouse.up();
+  await page.waitForTimeout(120);
+  expect((await state()).scene).toBe('feed');
+  await page.touchscreen.tap(x, y);
+  await page.waitForFunction(() => window.__SKYTOWER_DEBUG__.getState().scene === 'detail');
+});
+
+test('真实手机画布的点阵黄字在右侧，楼块金边、玻璃、蓝衣与三色键均可见', async ({ page }) => {
+  for (const floor of [50, 60]) {
+    await page.goto('/?scene=detail&floor=' + floor);
+    await page.waitForFunction(f => window.__SKYTOWER_DEBUG__?.getState()?.floor === f, floor);
+    const result = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const { width, height } = canvas;
+      const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+      const counts = {};
+      let minX = width, maxY = 0, minY = height;
+      for (let i = 0; i < data.length; i += 4) {
+        const color = (data[i] << 16) + (data[i+1] << 8) + data[i+2];
+        counts[color] = (counts[color] || 0) + 1;
+        const y = Math.floor(i / 4 / width);
+        if (color === 0xfadc05 && y > height * 0.35) {
+          minX = Math.min(minX, i / 4 % width);
+          minY = Math.min(minY, y);
+          maxY = Math.max(maxY, y);
+        }
+      }
+      return { width, height, counts, minX, letterHeight: maxY - minY + 1 };
+    });
+    expect([result.width, result.height]).toEqual([780, 1688]);
+    expect(result.minX).toBeGreaterThan(result.width * 0.60);
+    expect(result.letterHeight).toBe(102);
+    for (const color of [0xd18b13, 0x395366, 0x13aae9, 0xcf3028, 0x7285e4, 0x5ac331]) {
+      expect(result.counts[color], color.toString(16)).toBeGreaterThan(32);
+    }
+  }
+});

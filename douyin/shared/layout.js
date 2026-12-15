@@ -153,9 +153,9 @@ export function computeDetailLayout(width, height, safeSnapshot) {
 
   // 右上角 3 个像素按钮（对齐参考图竖排：音乐 / 音效 / 主菜单）
   // 紧贴右上安全边缘（并避开顶部与右侧 avoidAreas）
-  const topBtnW = 78;
-  const topBtnH = 30;
-  const topBtnGap = 6;
+  const topBtnW = 88;
+  const topBtnH = 88;
+  const topBtnGap = 0;
   let rightColRight = Math.min(m.rightEdge, width - 10);
   let rightColTop = Math.max(m.topInset, 14);
 
@@ -288,7 +288,7 @@ export function computeDetailLayout(width, height, safeSnapshot) {
 
   // 底部信息条（位于操控区上方，对齐参考图左下角道具+楼层徽章、右下角黄色小人+分数）
   const hudBarBottom = controlsTop - 10;
-  const hudBarH = 44;
+  const hudBarH = 88;
   const hudBarTop = hudBarBottom - hudBarH;
   const hudRowLeft = leftBtn.left;
   const hudRowRight = Math.max(rightBtn.right, jumpBtn.right);
@@ -299,22 +299,23 @@ export function computeDetailLayout(width, height, safeSnapshot) {
     label: '火箭',
     left: Math.round(Math.max(m.leftEdge, hudRowLeft)),
     top: hudBarTop,
-    right: Math.round(Math.max(m.leftEdge, hudRowLeft) + 118),
+    right: Math.round(Math.max(m.leftEdge, hudRowLeft) + 88),
     bottom: hudBarBottom,
-    width: 118,
+    width: 88,
     height: hudBarH,
   };
 
   // 游戏结束/暂停居中重开按钮（>= 88x88）
   const modalBtnW = Math.max(180, Math.min(228, Math.floor(m.symmetricUsableW * 0.78)));
   const modalBtnH = 90;
+  const restartTop = Math.max(Math.round(height * 0.56), menuBtn.bottom + 98);
   const restartBtn = {
     id: 'restart',
     label: '再来一局',
     left: Math.round(m.centerX - modalBtnW / 2),
-    top: Math.round(height * 0.56),
+    top: restartTop,
     right: Math.round(m.centerX + modalBtnW / 2),
-    bottom: Math.round(height * 0.56) + modalBtnH,
+    bottom: restartTop + modalBtnH,
     width: modalBtnW,
     height: modalBtnH,
   };
@@ -323,16 +324,18 @@ export function computeDetailLayout(width, height, safeSnapshot) {
     id: 'resume',
     label: '继续攀爬',
     left: Math.round(m.centerX - modalBtnW / 2),
-    top: Math.round(height * 0.42),
+    top: restartTop - 98,
     right: Math.round(m.centerX + modalBtnW / 2),
-    bottom: Math.round(height * 0.42) + modalBtnH,
+    bottom: restartTop - 98 + modalBtnH,
     width: modalBtnW,
     height: modalBtnH,
   };
 
   // 有效世界视窗高度（用于相机跟随和底部掉出判定）
-  const playBottomY = hudBarTop - 6;
-  const worldViewHeight = Math.max(420, playBottomY / worldScale);
+  // 竖屏按高度安排约三层的视野，横向物理世界仍以 W/2 为轴。
+  const playBottomY = controlsTop;
+  const worldViewHeight = 270;
+  const verticalScale = (controlsTop - m.topInset) / worldViewHeight;
 
   return {
     width,
@@ -347,6 +350,7 @@ export function computeDetailLayout(width, height, safeSnapshot) {
     worldOffsetX,
     playBottomY,
     worldViewHeight,
+    verticalScale,
     hudTopLeft: {
       x: Math.round(Math.max(m.leftEdge, 14)),
       y: Math.round(rightColTop),
@@ -376,6 +380,6 @@ export function screenToWorldX(screenX, detailLayout) {
 export function worldToScreen(worldX, worldY, cameraY, detailLayout) {
   return {
     x: detailLayout.worldOffsetX + worldX * detailLayout.worldScale,
-    y: (worldY - cameraY) * detailLayout.worldScale,
+    y: detailLayout.topInset + (worldY - cameraY) * detailLayout.verticalScale,
   };
 }

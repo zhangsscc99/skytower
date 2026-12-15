@@ -31,7 +31,7 @@ export function createGameEngine(options = {}) {
       stars.push({
         u: r(),
         v: r() * 0.72,
-        size: r() < 0.75 ? 2 : 3,
+        size: r() < 0.75 ? 1 : 2,
         phase: r() * Math.PI * 2,
         speed: randRange(r, 1.8, 4.5),
         tint: r() < 0.25 ? '#ffe8a3' : r() < 0.5 ? '#c7e3ff' : '#ffffff',
@@ -105,7 +105,7 @@ export function createGameEngine(options = {}) {
     startPlat.angle = startPose.angle;
     startPlat.prevX = startPose.x;
 
-    const initialCameraY = startPlat.y - viewHeight * 0.66;
+    const initialCameraY = startPlat.y - viewHeight * 0.77;
     const initBanner =
       floorOverride === 50
         ? { text: '50层', timer: 3.2, maxTimer: 3.2 }
@@ -584,7 +584,8 @@ export function createGameEngine(options = {}) {
     state.heightFloor = Math.max(state.heightFloor, continuousFloor);
 
     // 6. 镜头跟随上升（只升不降，跌落底边触发失败）
-    const desiredCamY = hero.y - state.viewHeight * 0.6;
+    // 按接上的楼层跟随，起跳时保留目标上方的净空。
+    const desiredCamY = activePlat.y - state.viewHeight * 0.77;
     if (desiredCamY < state.targetCameraY) {
       state.targetCameraY = desiredCamY;
     }
@@ -630,7 +631,7 @@ export function createGameEngine(options = {}) {
     if (!Number.isFinite(h) || h < 200) return;
     if (state) {
       state.viewHeight = h;
-      const desired = state.hero.y - h * 0.64;
+      const desired = state.hero.y - h * 0.77;
       if (state.time < 0.05) {
         state.cameraY = desired;
         state.targetCameraY = desired;

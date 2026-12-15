@@ -24,7 +24,7 @@ export function evaluatePlatformPose(platform, timeSec) {
   const dx = platform.sway.ampX * sinP;
   // 悬吊摆动效果：两侧略微上抬
   const dy = -platform.sway.ampY * Math.abs(sinP) + platform.sway.ampY * 0.5;
-  const angle = platform.sway.maxAngle * sinP;
+  const angle = -platform.sway.maxAngle * sinP;
   const vx = platform.sway.ampX * omega * cosP;
 
   return {
@@ -75,19 +75,11 @@ function getFloorSpacing(floor, rng) {
 }
 
 function getBlockVariant(floor, rng) {
-  if (floor === 0) return { kind: 'foundation', w: 204, panes: 4 };
-  if (floor === 50 || floor === 60) return { kind: 'milestone', w: 108, panes: 4 };
-  if (floor <= 5) return { kind: 'double', w: 104, panes: 4 };
-  if (floor <= 12) {
-    return rng() < 0.65 ? { kind: 'double', w: 98, panes: 4 } : { kind: 'single', w: 78, panes: 2 };
-  }
-  if (floor < 50) {
-    return rng() < 0.35 ? { kind: 'double', w: 92, panes: 4 } : { kind: 'single', w: 74, panes: 2 };
-  }
-  if (floor < 60) {
-    return rng() < 0.28 ? { kind: 'double', w: 84, panes: 4 } : { kind: 'single', w: 70, panes: 2 };
-  }
-  return rng() < 0.22 ? { kind: 'double', w: 78, panes: 4 } : { kind: 'single', w: 66, panes: 2 };
+  // 教学关双联，普通楼和里程碑均为银檐双窗方楼。
+  if (floor <= 5) return { kind: 'double', w: 2 * PHYSICS.BLOCK_H, panes: 4 };
+  const milestone = floor === 50 || floor === 60;
+  if (!milestone && floor < 50 && rng() < 0.2) return { kind: 'double', w: 2 * PHYSICS.BLOCK_H, panes: 4 };
+  return { kind: milestone ? 'milestone' : 'single', w: PHYSICS.BLOCK_H, panes: 2 };
 }
 
 /**
@@ -98,10 +90,10 @@ export function createBasePlatform() {
     floor: 0,
     baseX: WORLD_W / 2,
     baseY: 0,
-    w: 204,
+    w: 3 * PHYSICS.BLOCK_H,
     h: PHYSICS.BLOCK_H,
     kind: 'foundation',
-    panes: 4,
+    panes: 6,
     phaseOffset: 0,
     hasSparkle: false,
     sway: getSwaySpec(0),
@@ -152,6 +144,9 @@ export function generateNextPlatform(prevPlat, rng) {
     dir = -dir;
     candidateX = clamp(prevPlat.baseX + dir * randRange(rng, minStepDx, maxStepDx), minX, maxX);
   }
+
+  // 里程碑把塔顶带回中央，给侧面的提示和分数留位置。
+  if (variant.kind === 'milestone') candidateX = clamp(candidateX, WORLD_W / 2 - 24, WORLD_W / 2 + 24);
 
   const plat = {
     floor,

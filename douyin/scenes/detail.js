@@ -7,7 +7,8 @@
 
 import { pointerToCanvasUV } from '../pointer-coordinates.js';
 import { createLayerCache } from '../layer-cache.js';
-import { PALETTE } from '../shared/constants.js';
+import { lettering } from '../shared/lettering.js';
+import { PALETTE, PHYSICS } from '../shared/constants.js';
 import { getSkyTransition } from '../shared/phases.js';
 import { createGameEngine, GAME_STATUS } from '../shared/game-engine.js';
 import { computeDetailLayout, isPointInRect, screenToWorldX, worldToScreen } from '../shared/layout.js';
@@ -17,15 +18,15 @@ import {
   drawSkyActors,
   drawBuildingBlock,
   drawHero,
+  drawPassenger,
+  towerAngle,
   drawPixelButton,
   drawMilestoneBanner,
   drawScoreBadge,
   drawRocketHud,
-  drawTopLeftHud,
+  drawCombo,
   drawTutorialArrow,
 } from '../shared/pixel-art.js';
-
-const FONT_STACK = '"NotoSansSCSubset", "PingFang SC", "Microsoft YaHei", sans-serif';
 
 export function createDetailScene({
   canvas,
@@ -50,6 +51,7 @@ export function createDetailScene({
   let slowPaintStreak = 0;
   let useEcoCadence = false;
   let cachedHudKey = '';
+  let recoveryFloor = null;
   const hudCache = createLayerCache();
 
   // 活跃多点触控映射：pointerId -> buttonId
@@ -91,6 +93,7 @@ export function createDetailScene({
   function triggerRestart(nextFloor = 0) {
     const t0 = performance.now();
     activePointers.clear();
+    recoveryFloor = null;
     engine.reset({ startFloor: nextFloor });
     engine.setViewHeight(layout.worldViewHeight);
     render();
@@ -120,39 +123,39 @@ export function createDetailScene({
     const st = engine.state;
     const sky = getSkyTransition(st.heightFloor);
 
-    // 1. 满屏像素分段天空（纯 fillRect，比每帧 780x1688 离屏整屏 drawImage 快得多且更还原像素风）
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    drawSkyGradient(ctx, width, layout.playBottomY, sky);
+    drawSkyGradient(ctx, width, height, sky);
+    drawStars(ctx, width, height, sky, st.stars, st.time, -st.cameraY * 0.08);
+    drawSkyActors(ctx, st, sky, layout);
 
-    // 60 层起绘制闪烁像素星星
-    drawStars(ctx, width, layout.playBottomY, sky, st.stars, st.time);
+    const floor = st.maxFloor;
+    // 若失足落到上一层，向下露出这层的屋顶，避免站在操作键后面。
+    // 只改变取景，失败线仍由引擎的单向相机判定。
+    if (st.rocketTargetPlat || (st.hero.onGround && st.hero.standingFloor === floor)) recoveryFloor = null;
+    const drop = st.hero.y - st.platforms[floor].y;
+    if (floor > 0 && drop > 10) recoveryFloor = floor - 1;
+    const active = st.platforms[recoveryFloor ?? floor];
+    const cameraY = st.cameraY + (recoveryFloor === null ? 0 : Math.max(0, Math.min(90, drop - 10)));
+    const top = worldToScreen(active.x, active.y, cameraY, layout);
+    const depth = Math.max(0, Math.ceil((height - top.y) / (PHYSICS.BLOCK_H * layout.worldScale)));
+    if (floor >= 60) drawPassenger(ctx, width, top.x, top.y, st.time);
+    drawBuildingBlock(ctx, active, top.x, top.y, layout.worldScale, st.time, false, depth);
+    const next = st.platforms[active.floor + 1];
+    const target = worldToScreen(next.x, next.y, cameraY, layout);
+    // 下落接近目标时空钩回收，错过楼顶后再挂回，平台本身仍在真实落点。
+    const release = !st.hero.onGround && st.hero.vy > 0 && st.hero.y < next.y
+      ? Math.max(0, 1 - (next.y - st.hero.y) / 36) : 0;
+    drawBuildingBlock(ctx, next, target.x, target.y, layout.worldScale, st.time, true, 0, release);
 
-    // 2. 云朵、V 字大雁、小飞机、双层大客机
-    drawSkyActors(ctx, { clouds: st.clouds, skyActors: st.skyActors }, sky, layout, st.time);
-
-    // 3. 楼房块平台（仅绘制当前视野内，保证 60fps 轻开销）
-    const minVisibleFloor = Math.max(0, st.maxFloor - 10);
-    const maxVisibleFloor = Math.min(st.platforms.length - 1, st.maxFloor + 12);
-    for (let i = minVisibleFloor; i <= maxVisibleFloor; i++) {
-      const p = st.platforms[i];
-      const pos = worldToScreen(p.x, p.y, st.cameraY, layout);
-      if (pos.y < -100 || pos.y > layout.playBottomY + 120) continue;
-      drawBuildingBlock(ctx, p, pos.x, pos.y, layout.worldScale, st.time);
-    }
-
-    // 4. 首 3 层零说明教学指向箭头
+    // 首 3 层零说明教学指向箭头
     if (st.status === GAME_STATUS.PLAYING && st.maxFloor < 3) {
-      const nextPlat = st.platforms[st.maxFloor + 1];
-      if (nextPlat) {
-        const np = worldToScreen(nextPlat.x, nextPlat.y, st.cameraY, layout);
-        drawTutorialArrow(ctx, np.x, np.y, st.time);
-      }
+      drawTutorialArrow(ctx, target.x, target.y, st.time);
     }
 
-    // 5. 像素粒子与加分飘字
+    // 像素粒子与加分飘字
     for (const pt of st.particles) {
-      const sp = worldToScreen(pt.x, pt.y, st.cameraY, layout);
+      const sp = worldToScreen(pt.x, pt.y, cameraY, layout);
       ctx.globalAlpha = Math.max(0, Math.min(1, pt.life / pt.maxLife));
       ctx.fillStyle = pt.color;
       const sz = Math.max(2, Math.round(pt.size * layout.worldScale));
@@ -160,196 +163,63 @@ export function createDetailScene({
     }
     ctx.globalAlpha = 1;
 
-    // 6. 像素主角（红帽红披风）
-    const heroPos = worldToScreen(st.hero.x, st.hero.y, st.cameraY, layout);
-    drawHero(ctx, st.hero, heroPos.x, heroPos.y, layout.worldScale, st.rocketActiveTimer > 0, st.time);
-
-    for (const ft of st.floatingTexts) {
-      const sp = worldToScreen(ft.x, ft.y, st.cameraY, layout);
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
-      ctx.font = `900 15px monospace`;
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#120c08';
-      ctx.strokeText(ft.text, sp.x, sp.y);
-      ctx.fillStyle = ft.color;
-      ctx.fillText(ft.text, sp.x, sp.y);
-      ctx.restore();
+    const heroPos = worldToScreen(st.hero.x, st.hero.y, cameraY, layout);
+    if (st.hero.onGround) {
+      const support = st.platforms[st.hero.standingFloor];
+      heroPos.y += (st.hero.x - support.x) * Math.tan(towerAngle(support)) * layout.worldScale;
     }
-
-    // 7. 50层 / 60层 粗体金黄黑边大字提示
+    for (const ft of st.floatingTexts) {
+      const pos = worldToScreen(ft.x, ft.y, cameraY, layout);
+      ctx.globalAlpha = ft.life / ft.maxLife;
+      lettering(ctx, ft.text, pos.x, pos.y, 2, ft.color);
+    }
+    ctx.globalAlpha = 1;
     if (st.banner) {
       const progress = 1 - st.banner.timer / st.banner.maxTimer;
-      drawMilestoneBanner(ctx, st.banner.text, layout.centerX, layout.topInset + height * 0.25, progress);
+      const unit = layout.usableW < 320 ? 2 : 3;
+      drawMilestoneBanner(ctx, st.banner.text, layout.centerX + layout.usableW / 2 - 21 * unit,
+        layout.playBottomY * 0.64, progress, unit);
     }
 
-    // 8-12. 离屏缓存 HUD + 右上三像素按钮 + 底部大触控区（避免每帧重复光栅化 CJK 文本）
-    const isPressed = (id) => {
-      for (const v of activePointers.values()) {
-        if (v === id) return true;
-      }
-      return false;
-    };
-    const pLeft = isPressed('left');
-    const pRight = isPressed('right');
-    const pJump = isPressed('jump');
-    const showHint = st.status === GAME_STATUS.PLAYING && st.maxFloor < 3;
-    const hudKey = `${st.maxFloor}|${progressStore.bestFloor}|${st.score}|${st.rocketCharges}|${st.rocketProgress}|${sky.phase}|${audio.musicEnabled}|${audio.sfxEnabled}|${st.status}|${pLeft}|${pRight}|${pJump}|${showHint}`;
-
+    drawHero(ctx, st.hero, heroPos.x, heroPos.y, layout.worldScale, st.rocketActiveTimer > 0, st.time);
+    const buttons = layout.buttons;
+    const pressed = [...activePointers.values()];
+    const hudKey = [floor, st.score, st.rocketCharges, st.rocketProgress,
+      audio.musicEnabled, audio.sfxEnabled, st.status, ...pressed].join('|');
     if (hudKey !== cachedHudKey) {
       cachedHudKey = hudKey;
-      const hCtx = hudCache.ctx;
-      hCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      hCtx.clearRect(0, 0, width, height);
-      hCtx.imageSmoothingEnabled = false;
-
-      // 底部操控栏暗色半透明托底
-      hCtx.fillStyle = 'rgba(7, 11, 24, 0.72)';
-      hCtx.fillRect(0, layout.playBottomY, width, height - layout.playBottomY);
-      hCtx.fillStyle = 'rgba(255, 216, 77, 0.35)';
-      hCtx.fillRect(0, layout.playBottomY, width, 2);
-
-      // 左上角楼层计数 & 右上角 3 个像素按钮
-      drawTopLeftHud(hCtx, layout.hudTopLeft, st.maxFloor, progressStore.bestFloor, sky.phase);
-      drawPixelButton(hCtx, layout.buttons.music, {
-        label: audio.musicEnabled ? '音乐' : '音乐关',
-        bg: audio.musicEnabled ? PALETTE.btnMusicBg : PALETTE.btnOffBg,
-        fontSize: 13,
-      });
-      drawPixelButton(hCtx, layout.buttons.sfx, {
-        label: audio.sfxEnabled ? '音效' : '音效关',
-        bg: audio.sfxEnabled ? PALETTE.btnSfxBg : PALETTE.btnOffBg,
-        fontSize: 13,
-      });
-      drawPixelButton(hCtx, layout.buttons.menu, {
-        label: st.status === GAME_STATUS.PAUSED ? '继续' : '主菜单',
-        bg: PALETTE.btnMenuBg,
-        fontSize: 13,
-      });
-
-      // 底部信息栏与火箭能量条
-      drawRocketHud(hCtx, layout.buttons.rocket, st.maxFloor, st.rocketCharges, st.rocketProgress);
-      drawScoreBadge(hCtx, layout.hudScoreRight.x, layout.hudScoreRight.y, st.score);
-
-      if (showHint) {
-        hCtx.save();
-        hCtx.font = `700 12px ${FONT_STACK}`;
-        hCtx.textAlign = 'center';
-        hCtx.fillStyle = '#ffe999';
-        hCtx.fillText('点上方平台 或 用下方按键向上跳跃', layout.centerX, layout.playBottomY - 10);
-        hCtx.restore();
+      const h = hudCache.ctx;
+      h.setTransform(dpr, 0, 0, dpr, 0, 0);
+      h.clearRect(0, 0, width, height);
+      lettering(h, floor, layout.hudTopLeft.x + 28, layout.topInset + 25, 2, PALETTE.yellow);
+      drawPixelButton(h, buttons.music, '音乐', audio.musicEnabled ? PALETTE.music : PALETTE.off);
+      drawPixelButton(h, buttons.sfx, '音效', audio.sfxEnabled ? PALETTE.sfx : PALETTE.off);
+      drawPixelButton(h, buttons.menu, st.status === GAME_STATUS.PAUSED ? '继续' : '主菜单', PALETTE.menu);
+      drawRocketHud(h, buttons.rocket, floor, st.rocketCharges, st.rocketProgress);
+      drawScoreBadge(h, layout.hudScoreRight.x, layout.hudScoreRight.y, st.score);
+      for (const [id, glyph] of [['left','◄'], ['right','►'], ['jump','↑']]) {
+        drawPixelButton(h, buttons[id], glyph, id === 'jump' ? '#da8714' : '#405c93', pressed.includes(id));
       }
-
-      // 底部三枚大触控按键
-      drawPixelButton(hCtx, layout.buttons.left, {
-        label: '◄',
-        subLabel: '左移',
-        bg: '#2c4673',
-        border: '#9ec2f5',
-        pressed: pLeft,
-        fontSize: 24,
-      });
-      drawPixelButton(hCtx, layout.buttons.right, {
-        label: '►',
-        subLabel: '右移',
-        bg: '#2c4673',
-        border: '#9ec2f5',
-        pressed: pRight,
-        fontSize: 24,
-      });
-      drawPixelButton(hCtx, layout.buttons.jump, {
-        label: '跳',
-        subLabel: '跳跃',
-        bg: '#db860f',
-        border: '#fff08a',
-        pressed: pJump,
-        fontSize: 24,
-      });
     }
-    // 仅局部恢复顶部 HUD 带与底部操控带，跳过中间 65% 透明空白区
-    const topBandBottom = Math.min(layout.playBottomY, layout.buttons.menu.bottom + 8);
-    hudCache.restore(ctx, { left: 0, top: 0, right: width, bottom: topBandBottom });
-    hudCache.restore(ctx, { left: 0, top: Math.max(0, layout.playBottomY - 26), right: width, bottom: height });
+    hudCache.restore(ctx, { left: 0, top: 0, right: width, bottom: buttons.menu.bottom });
+    hudCache.restore(ctx, { left: 0, top: buttons.rocket.top, right: width, bottom: height });
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const fraction = 1 - (st.time - st.lastFloorTime) / PHYSICS.COMBO_WINDOW_SEC;
+    if (st.combo > 1 && fraction > 0) {
+      drawCombo(ctx, layout.centerX - 14, layout.topInset + 31, fraction, st.combo);
+    } else if (st.banner?.text === '60层') {
+      drawCombo(ctx, layout.centerX - 14, layout.topInset + 31, st.banner.timer / st.banner.maxTimer, 1);
+    }
 
-    // 13. 内联画布暂停态（无弹窗）
-    if (st.status === GAME_STATUS.PAUSED) {
+    if (st.status !== GAME_STATUS.PLAYING) {
+      const paused = st.status === GAME_STATUS.PAUSED;
       ctx.fillStyle = 'rgba(6, 10, 22, 0.72)';
       ctx.fillRect(0, 0, width, height);
-
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.font = `900 32px ${FONT_STACK}`;
-      ctx.fillStyle = '#ffe55c';
-      ctx.fillText('暂停中', layout.centerX, height * 0.3);
-      ctx.font = `700 15px ${FONT_STACK}`;
-      ctx.fillStyle = '#d4e4fa';
-      ctx.fillText(`当前第 ${st.maxFloor} 层 · 得分 ${st.score}`, layout.centerX, height * 0.355);
-      ctx.restore();
-
-      drawPixelButton(ctx, layout.buttons.resume, {
-        label: '继续攀爬',
-        bg: '#3aa832',
-        border: '#caffba',
-        fontSize: 20,
-      });
-      drawPixelButton(ctx, layout.buttons.restart, {
-        label: '重新开始',
-        bg: '#db860f',
-        border: '#fff08a',
-        fontSize: 20,
-      });
-    }
-
-    // 14. 内联画布失败结算（零确认弹窗，一键 <300ms 极速重开）
-    if (st.status === GAME_STATUS.GAMEOVER) {
-      ctx.fillStyle = 'rgba(10, 6, 22, 0.78)';
-      ctx.fillRect(0, 0, width, height);
-
-      const cardW = Math.min(300, layout.usableW);
-      const cardX = Math.round(layout.centerX - cardW / 2);
-      const cardY = Math.round(height * 0.22);
-      const cardH = Math.round(height * 0.3);
-
-      ctx.fillStyle = '#141c33';
-      ctx.fillRect(cardX, cardY, cardW, cardH);
-      ctx.strokeStyle = '#ffd84d';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(cardX + 1.5, cardY + 1.5, cardW - 3, cardH - 3);
-
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.font = `900 30px ${FONT_STACK}`;
-      ctx.fillStyle = '#ff7b54';
-      ctx.fillText('坠落高空', layout.centerX, cardY + 42);
-
-      ctx.font = `900 24px ${FONT_STACK}`;
-      ctx.fillStyle = '#ffe55c';
-      ctx.fillText(`到达第 ${st.maxFloor} 层`, layout.centerX, cardY + 94);
-
-      ctx.font = `700 15px ${FONT_STACK}`;
-      ctx.fillStyle = '#d8e6ff';
-      ctx.fillText(`本局得分 ${st.score}  ·  最高 ${progressStore.bestFloor} 层`, layout.centerX, cardY + 136);
-
-      const phaseLabel =
-        sky.phase === 'dark_purple'
-          ? '已突破 60 层暗紫星空'
-          : sky.phase === 'deep_blue'
-            ? '已抵达 50 层深蓝高空'
-            : '目标：冲上 50 层深蓝天空';
-      ctx.font = `700 13px ${FONT_STACK}`;
-      ctx.fillStyle = '#9cc4ff';
-      ctx.fillText(phaseLabel, layout.centerX, cardY + 172);
-      ctx.restore();
-
-      drawPixelButton(ctx, layout.buttons.restart, {
-        label: '再来一局',
-        subLabel: '立即重开',
-        bg: '#e68c0e',
-        border: '#fff08a',
-        fontSize: 22,
-      });
+      const y = buttons.resume.top - 56;
+      lettering(ctx, paused ? '暂停' : floor + '层', layout.centerX, y, 3, PALETTE.yellow);
+      if (paused) drawPixelButton(ctx, buttons.resume, '继续', PALETTE.menu);
+      else lettering(ctx, String(st.score).padStart(5, '0'), layout.centerX, y + 54, 3);
+      drawPixelButton(ctx, buttons.restart, paused ? '重新开始' : '再来一局', '#d58213');
     }
   }
 

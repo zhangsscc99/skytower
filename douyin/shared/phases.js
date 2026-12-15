@@ -8,21 +8,9 @@ export const PHASE_IDS = Object.freeze({
 
 // 阶段色板 RGB [r, g, b]
 export const SKY_PALETTES = Object.freeze({
-  night_low: {
-    top: [10, 18, 38],
-    mid: [20, 36, 62],
-    bot: [29, 51, 82],
-  },
-  deep_blue: {
-    top: [5, 19, 54],
-    mid: [11, 38, 92],
-    bot: [18, 62, 118],
-  },
-  dark_purple: {
-    top: [34, 13, 54],
-    mid: [50, 20, 68],
-    bot: [66, 26, 78],
-  },
+  night_low: { top: [15, 15, 41], mid: [10, 24, 48], bot: [20, 42, 62] },
+  deep_blue: { top: [3, 12, 37], mid: [3, 15, 37], bot: [14, 31, 51] },
+  dark_purple: { top: [40, 18, 53], mid: [40, 18, 51], bot: [38, 19, 51] },
 });
 
 export function clamp(value, min, max) {
@@ -63,26 +51,21 @@ export function getPhaseId(floor) {
   return PHASE_IDS.NIGHT_LOW;
 }
 
-/**
- * 连续天空渐变参数：
- * - blueMix: 在 [49.0, 51.5] 连续平滑过渡至 1（floor=49 为 0，floor=50 约 0.59）
- * - purpleMix: 在 [59.0, 64.5] 采用正弦缓出连续平滑过渡至 1（floor=59 为 0，floor=60 约 0.28，64.5+ 达 1.0）
- *   既满足「不是硬切，从深蓝逐渐过渡为暗紫」，又在 floor=60 肉眼可见进入暗紫色带。
- */
+// 紫色从上向下推进。60 层时顶端已紫，低处仍为夜蓝（07、12）。
 export function getSkyTransition(heightFloor) {
   const f = Math.max(0, Number(heightFloor) || 0);
-  const blueT = clamp((f - 49.0) / 2.2, 0, 1);
-  const blueMix = Math.sin(blueT * (Math.PI / 2));
-  const purpleT = clamp((f - 59.0) / 4.0, 0, 1);
-  const purpleMix = Math.sin(purpleT * (Math.PI / 2));
+  const blueMix = smoothstep(49, 50, f);
+  const purpleMix = Math.sin(clamp((f - 59) / 4, 0, 1) * Math.PI / 2);
 
   const baseTop = lerpRgb(SKY_PALETTES.night_low.top, SKY_PALETTES.deep_blue.top, blueMix);
   const baseMid = lerpRgb(SKY_PALETTES.night_low.mid, SKY_PALETTES.deep_blue.mid, blueMix);
   const baseBot = lerpRgb(SKY_PALETTES.night_low.bot, SKY_PALETTES.deep_blue.bot, blueMix);
 
-  const top = lerpRgb(baseTop, SKY_PALETTES.dark_purple.top, purpleMix);
-  const mid = lerpRgb(baseMid, SKY_PALETTES.dark_purple.mid, purpleMix);
-  const bot = lerpRgb(baseBot, SKY_PALETTES.dark_purple.bot, purpleMix);
+  const front = smoothstep(59, 60, f);
+  const finish = smoothstep(60, 66, f);
+  const top = lerpRgb(baseTop, SKY_PALETTES.dark_purple.top, front);
+  const mid = lerpRgb(lerpRgb(baseMid, [43, 20, 50], front), SKY_PALETTES.dark_purple.mid, finish);
+  const bot = lerpRgb(lerpRgb(baseBot, [12, 14, 35], front), SKY_PALETTES.dark_purple.bot, finish);
 
   const phase = getPhaseId(Math.floor(f + 1e-6));
   const starAlpha = f < 59.5 ? 0 : clamp(0.42 + 0.58 * smoothstep(60.0, 64.5, f), 0, 1);
@@ -95,6 +78,8 @@ export function getSkyTransition(heightFloor) {
     colors: {
       top,
       mid,
+      horizon: lerpRgb(top, [15, 15, 41], blueMix * (1 - front)),
+      band: lerpRgb(mid, [47, 20, 49], front * (1 - finish)),
       bot,
       topCss: rgbToCss(top),
       midCss: rgbToCss(mid),
