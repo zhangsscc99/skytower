@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { bindInput, pointerToCanvasUV } from '../pointer-coordinates.js'
 import { layout, inside } from '../shared/layout.js'
-import { singleTap } from '../scenes/feed.js'
+import { resolveEntry } from '../entry.js'
 import { createRecords } from '../shared/records.js'
 
 const root = new URL('../', import.meta.url)
@@ -60,15 +60,10 @@ const host = {
     { left: 0, right: 390, top: 725, bottom: 844 }
   ]
 }
-test('390 × 844, short and tall screens keep a physical center, symmetric HUD and safe CTA', () => {
+test('390 × 844, short and tall screens keep a physical center, symmetric HUD and safe controls', () => {
   for (const [w, h, area] of [[390,844], [320,568], [430,932], [390,844,host]]) {
-    const { cta, title, header, footer, panel, allowed } = layout(w, h, area)
-    assert.ok(cta.w >= 88 && cta.h >= 88)
-    assert.equal(cta.x + cta.w / 2, w / 2)
+    const { title, header, footer, panel, allowed } = layout(w, h, area)
     assert.equal(title.x, w / 2)
-    for (const x of [cta.x, cta.x + cta.w]) for (const y of [cta.y, cta.y + cta.h]) {
-      assert.ok(allowed({ x, y }))
-    }
     for (const band of [header, footer, panel]) {
       assert.ok(Math.abs(band.x + 195 * band.s - w / 2) < .01)
     }
@@ -90,28 +85,26 @@ test('pointer template maps CSS coordinates independently of backing resolution'
   assert.equal(pointerToCanvasUV({}, canvas), null)
 })
 
-test('only a primary independent tap commits, cancellation and max excursion are sticky', () => {
-  const { cta } = layout(390, 844, host)
-  const { handle } = singleTap()
-  function send(type, timeStamp, x = 195, extra = {}) {
-    return !!handle('pointer' + type, { x, y: cta.y + 45 },
-      { pointerId: 1, isPrimary: true, button: 0, timeStamp, ...extra }, cta)
+test('openfolio.uk enters detail only for explicit preview URLs', () => {
+  const url = { hostname: 'openfolio.uk', search: '', hash: '' }
+  const feed = { scene: 'feed', preview: false, floor: 0 }
+  const detail = { scene: 'detail', preview: true, floor: 0 }
+  assert.deepEqual(resolveEntry(null, url), feed)
+  assert.deepEqual(resolveEntry(null, { ...url, search: '?scene=feed' }), feed)
+  assert.deepEqual(resolveEntry(null, { ...url, search: '?scene=detail' }), detail)
+  assert.deepEqual(resolveEntry(null, { ...url, hash: '#detail' }), detail)
+  assert.deepEqual(resolveEntry(null, { ...url, search: '?floor=60' }), { ...detail, floor: '60' })
+  assert.deepEqual(resolveEntry(null, { ...url, search: '?floor=' }), { ...detail, floor: '' })
+})
+
+test('host scene overrides preview and floor, including without a browser location', () => {
+  const url = { hostname: 'openfolio.uk', search: '?scene=detail&floor=60', hash: '#detail' }
+  for (const scene of ['feed', 'detail']) {
+    const expected = { scene, preview: false, floor: 0 }
+    assert.deepEqual(resolveEntry(scene, url), expected)
+    assert.deepEqual(resolveEntry(scene, undefined), expected)
   }
-  for (const invalid of [
-    () => send('move', 10, 219), () => send('cancel', 1),
-    () => send('down', 5, 195, { isPrimary: false }), () => send('move', 405)
-  ]) {
-    assert.equal(send('down', 0), false)
-    invalid()
-    assert.equal(send('up', 80), false)
-  }
-  send('down', 0, 25)
-  assert.equal(send('up', 50), false)
-  send('down', 0)
-  assert.equal(send('up', 400), false)
-  send('down', 0)
-  assert.equal(send('up', 60), true)
-  assert.equal(send('up', 61), false)
+  assert.deepEqual(resolveEntry(null, undefined), { scene: 'feed', preview: false, floor: 0 })
 })
 
 test('cloud read gates saves, preserves a newer local result and ignores demo starts', async t => {

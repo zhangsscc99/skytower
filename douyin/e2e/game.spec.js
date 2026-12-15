@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test'
+const publicRoot='https:'+'//openfolio.uk/skytower-dy/'
+const localRoot='http:'+'//127.0.0.1:4311/'
 const state=p=>p.evaluate(()=>skyline())
 const pixel=(page,x=12,y=98)=>page.evaluate(([x,y])=>{
   const c=document.querySelector('canvas')
@@ -8,9 +10,14 @@ const pixel=(page,x=12,y=98)=>page.evaluate(([x,y])=>{
 let errors
 test.beforeEach(async({page})=>{
   errors=[]
+  // Keep the public origin and subpath in Chromium, serving only local files.
+  await page.route(publicRoot+'**', async route=>{
+    const local=route.request().url().replace(publicRoot,localRoot)
+    await route.fulfill({response:await route.fetch({url:local})})
+  })
   page.on('request',r=>{
     const url=new URL(r.url())
-    if(url.origin!=='http:'+'//127.0.0.1:4311'&&!['file:','data:'].includes(url.protocol))
+    if(!url.href.startsWith(localRoot)&&!url.href.startsWith(publicRoot)&&!['file:','data:'].includes(url.protocol))
       errors.push('external request '+url)
   })
   // Observe the actual text drawn on the HUD, including its offscreen cache.
@@ -50,30 +57,33 @@ async function pixels(page) {
   expect(stats.ratio).toBeGreaterThan(.95)
 }
 
-test('Feed only accepts an isolated tap inside the CTA',async({page})=>{
-  await page.goto('/')
-  await page.waitForFunction(()=>window.labels.has('开始盖楼'))
-  const {cta,title}=await state(page)
-  expect(title.x).toBe(195)
-  expect(cta.w).toBeGreaterThanOrEqual(88)
-  expect(cta.h).toBeGreaterThanOrEqual(88)
-  await pixels(page)
-  const x=cta.x+cta.w/2, y=cta.y+cta.h/2
-  await page.touchscreen.tap(x,420)
-  await page.mouse.click(x,y,{delay:600})
-  await page.mouse.move(x,y)
-  await page.mouse.down()
-  await page.mouse.move(x+52,y)
-  await page.mouse.move(x,y)
-  await page.mouse.up()
-  await page.waitForTimeout(350)
-  expect((await state(page)).scene).toBe('feed')
-  await page.mouse.dblclick(x,y)
-  await page.waitForTimeout(350)
-  expect((await state(page)).scene).toBe('feed')
-  await page.touchscreen.tap(x,y)
-  await page.waitForFunction(()=>skyline()?.scene==='detail')
-  expect(await state(page)).toMatchObject({floor:0,state:'swing',panel:null})
+test('bare URLs wait for the host on both public and loopback origins',async({page})=>{
+  for(const url of [publicRoot, '/']){
+    await page.goto(url)
+    await page.waitForFunction(()=>labels.has('楼'))
+    await pixels(page)
+    expect(await page.evaluate(()=>typeof window.skyline)).toBe('undefined')
+    expect(await page.evaluate(()=>labels.has('开始盖楼'))).toBe(false)
+    await observeHostGame(page)
+    await page.touchscreen.tap(195,737)
+    await page.mouse.click(195,420)
+    await page.waitForTimeout(350)
+    expect(await page.evaluate(()=>window.hostGame)).toBeUndefined()
+  }
+})
+
+test('public detail previews accept both touch and mouse releases',async({page})=>{
+  await stepFrames(page)
+  for(const [suffix,floor] of [['?scene=detail',0],['#detail',0],['?floor=60',60]]){
+    const g=await openStepped(page,publicRoot+suffix)
+    expect(await page.evaluate(()=>location.hostname)).toBe('openfolio.uk')
+    expect(g).toMatchObject({scene:'detail',floor,state:'swing',panel:null})
+    await page.touchscreen.tap(195,540)
+    expect((await state(page)).state).toBe('drop')
+    await page.evaluate(()=>until(g=>g.state==='swing'))
+    await page.mouse.click(195,540)
+    expect((await state(page)).state).toBe('drop')
+  }
 })
 
 async function openStepped(page, route='/?scene=detail') {
@@ -252,7 +262,7 @@ for (const scene of ['feed','detail']) test('five second main thread budget '+sc
   if (scene==='detail') await openDetail(page)
   else {
     await page.goto('/')
-    await page.waitForFunction(()=>window.labels.has('开始盖楼'))
+    await page.waitForFunction(()=>window.labels.has('楼'))
   }
   const session=await page.context().newCDPSession(page)
   await session.send('Performance.enable')
@@ -288,29 +298,66 @@ test('host lifecycle, asymmetric safe area, archive merge and no second CTA',asy
   await page.goto('/?scene=detail&floor=60')
   await page.waitForFunction(()=>mockHost.ready)
   expect(await page.evaluate(()=>[mockHost.ready,mockHost.title,labels.has('开始盖楼')])).toEqual([1,true,false])
-  expect((await state(page)).title.x).toBe(195)
+  expect(await page.evaluate(()=>typeof window.skyline)).toBe('undefined')
+  await observeHostGame(page)
   await page.evaluate(()=>mockHost.scene({scene:'detail'}))
   await page.waitForFunction(()=>mockHost.saved.length)
   expect(await page.evaluate(()=>mockHost.saved)).toEqual([{floor:6,people:28}])
-  expect(await state(page)).toMatchObject({floor:0,roof:{x:195},best:{floor:6,people:28}})
+  expect(await page.evaluate(()=>[hostGame.floor,Tower.roof(hostGame).x])).toEqual([0,195])
   await page.touchscreen.tap(355,450)
-  expect((await state(page)).state).toBe('swing')
+  expect(await page.evaluate(()=>hostGame.state)).toBe('swing')
   await page.touchscreen.tap(79,101)
-  expect((await state(page)).panel).toBe('help')
+  await page.waitForFunction(()=>labels.has('盖楼指南'))
+  const pausedAt=await page.evaluate(()=>hostGame.t)
   await page.touchscreen.tap(195,504)
-  expect((await state(page)).panel).toBe(null)
+  await page.waitForFunction(t=>hostGame.t>t,pausedAt)
   await page.evaluate(()=>{mockHost.hide();mockHost.show()})
-  expect((await state(page)).panel).toBe('pause')
-  await page.evaluate(()=>mockHost.scene({scene:'feed'}))
-  await page.waitForFunction(()=>skyline()?.scene==='feed')
+  await page.waitForFunction(()=>labels.has('已暂停'))
   await page.evaluate(()=>{
+    labels.clear()
+    mockHost.scene({scene:'feed'})
+  })
+  await page.waitForFunction(()=>labels.has('楼'))
+  await page.evaluate(()=>{
+    labels.clear()
     mockHost.area.avoidAreas=[]
     mockHost.layout(mockHost.area)
     mockHost.scene({scene:'detail'})
   })
-  await page.waitForFunction(()=>skyline()?.scene==='detail')
-  expect((await state(page)).panel).toBe('pause')
+  await page.waitForFunction(()=>labels.has('已暂停'))
   expect(await page.evaluate(()=>mockHost.ready)).toBe(1)
+})
+
+// Host sessions have no debug hook. Observe the game created after the scene event.
+async function observeHostGame(page){
+  await page.evaluate(()=>{
+    const create=Tower.create
+    Tower.create=floor=>window.hostGame=create(floor)
+  })
+}
+
+test('late host detail takes over a running floor preview',async({page})=>{
+  await page.addInitScript(()=>{
+    window.tt={
+      createCanvas(){return document.body.appendChild(document.createElement('canvas'))},
+      onGameContainerEvent(name,fn){window.sendScene=fn},
+      onTouchStart(fn){window.sendTouch=fn},
+      onTouchMove(){},onTouchEnd(){},onTouchCancel(){}
+    }
+  })
+  await openDetail(page,'/?floor=60')
+  expect((await state(page)).floor).toBe(60)
+  await observeHostGame(page)
+  await page.evaluate(()=>sendScene({scene:'detail'}))
+  await page.waitForFunction(()=>window.hostGame?.floor===0)
+  expect(await page.evaluate(()=>typeof window.skyline)).toBe('undefined')
+  await page.mouse.click(195,540)
+  expect(await page.evaluate(()=>hostGame.state)).toBe('swing')
+  expect(await page.evaluate(()=>{
+    const touch={identifier:1,clientX:195,clientY:540}
+    sendTouch({changedTouches:[touch],touches:[touch]})
+    return hostGame.state
+  })).toBe('drop')
 })
 
 test('local MP3 playback, pause and resume through the SDK',async({page})=>{

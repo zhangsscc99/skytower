@@ -57,7 +57,7 @@ export function createScene() {
       g ??= Tower.create(app.floor)
       records ??= createRecords(Tower.records, app.invalidate)
     },
-    unmount: pause, hide: pause, cancel() {},
+    unmount: pause, hide: pause,
     update, onPointer,
     render() { app.draw(g, ui, app.view) },
     inspect() {

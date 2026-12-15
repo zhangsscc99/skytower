@@ -32,7 +32,7 @@ export function bindInput(dispatch, preview) {
 
   // Direct browser preview supports both mouse and touch via a single event stream.
   if (typeof window.addEventListener !== 'function') return
-  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
     window.addEventListener(type, event => {
       if (!touch || preview()) dispatch(type, event)
     })

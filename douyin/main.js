@@ -1,3 +1,4 @@
+import { resolveEntry } from './entry.js'
 import { bindInput, pointerToCanvasUV } from './pointer-coordinates.js'
 import { layout } from './shared/layout.js'
 import { createRenderer } from './shared/render.js'
@@ -6,21 +7,11 @@ import { createScene as createFeed } from './scenes/feed.js'
 const ready = dy.deferFeedReady()
 const canvas = dy.createCanvas()
 const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true })
-const local = typeof location !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
-const query = local ? new URLSearchParams(location.search) : null
-const floor = query?.get('floor')
-let preview = local && (query.get('scene') === 'detail' || location.hash === '#detail' || floor !== null)
-  ? 'detail' : 'feed'
 let current, detail, target, previous, frameId
 let visible = false, announced = false
 const feed = createFeed()
 const app = {
-  canvas, ctx, floor, preview: false,
-  enterDetail() {
-    if (!app.preview) return
-    preview = 'detail'
-    select(preview)
-  },
+  canvas, ctx, floor: 0, preview: false,
   invalidate() {
     if (visible && current && frameId == null) frameId = requestAnimationFrame(frame)
   }
@@ -32,11 +23,10 @@ function resize(area) {
   const w = Math.round(width * dpr), h = Math.round(height * dpr)
   if (canvas.width !== w) canvas.width = w
   if (canvas.height !== h) canvas.height = h
-  const fallback = local ? null : {
+  const fallback = app.preview ? null : {
     safeArea: { left: 12, right: width - 44, top: 60, bottom: height - 90 }
   }
   app.view = layout(width, height, area ?? fallback)
-  current?.cancel()
   app.invalidate()
 }
 dy.watchSafeArea(resize)
@@ -59,8 +49,7 @@ function frame(now) {
 }
 
 bindInput((type, event) => {
-  if (!visible || !current) return
-  if (type === 'lostpointercapture') return current.lostCapture?.()
+  if (!visible || !current?.onPointer) return
   const uv = pointerToCanvasUV(event, app.view)
   const p = uv && { x: uv.x * app.view.width, y: uv.y * app.view.height }
   current.onPointer(type, app.view.allowed(p) ? p : null, event)
@@ -90,7 +79,7 @@ function preload() {
 async function select(name) {
   if (target === name) return
   target = name
-  current?.unmount()
+  current?.unmount?.()
   current = null
   previous = null
   resize(dy.refreshSafeArea())
@@ -113,12 +102,18 @@ async function select(name) {
 }
 
 dy.onLifecycleChange(state => {
-  app.preview = local && !state.scene
-  if (!app.preview) app.floor = 0
+  const entry = resolveEntry(state.scene, typeof location === 'undefined' ? null : location)
+  if (app.preview && !entry.preview) {
+    // A late host scene must not inherit a browser demo, even on detail → detail.
+    delete window.skyline
+    detail = target = null
+  }
+  app.preview = entry.preview
+  app.floor = entry.floor
+  if (app.preview) window.skyline = () => current?.inspect()
   visible = state.visible
-  select(state.scene || preview)
+  select(entry.scene)
   if (!visible) {
-    current?.cancel()
     current?.hide?.()
     if (frameId != null) cancelAnimationFrame(frameId)
     frameId = previous = null
@@ -127,5 +122,3 @@ dy.onLifecycleChange(state => {
     app.invalidate()
   }
 })
-
-if (local) window.skyline = () => current?.inspect()

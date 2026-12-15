@@ -23,15 +23,12 @@ export function layout(width, height, snapshot) {
   const header = band(scale, top)
   const footer = band(scale, bottom - 844 * scale)
   const panel = band(panelScale, (top + bottom) / 2 - 422 * panelScale)
-  const buttonWidth = Math.min(238, span - 8)
-  const cta = { x: cx - buttonWidth / 2, y: bottom - 96 - Math.min(66, room * .07),
-    w: buttonWidth, h: 96 }
   const title = { x: cx, y: top + room * .175, scale: Math.min((span - 6) / 336, room / 520, 1.25) }
   function allowed(p) {
     return p && p.x >= area.left && p.x < area.right && p.y >= top && p.y < bottom &&
       !avoid.some(r => p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom)
   }
-  return { width, height, header, footer, panel, cta, title, allowed }
+  return { width, height, header, footer, panel, title, allowed }
 }
 
 export function inside(p, x, y, w, h, band) {

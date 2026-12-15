@@ -1,28 +1,3 @@
-import { inside } from '../shared/layout.js'
-
-// Keep the maximum excursion, even when a drag ends at its starting point.
-export function singleTap() {
-  let down
-  const cancel = () => { down = null }
-  function handle(type, p, event, box) {
-    const { pointerId, timeStamp } = event
-    if (type === 'pointercancel' || !p || event.isPrimary === false) return cancel()
-    const hit = inside(p, box.x, box.y, box.w, box.h)
-    if (type === 'pointerdown') {
-      down = !down && hit && event.button === 0 ? { ...p, pointerId, timeStamp } : null
-      return
-    }
-    if (!down || down.pointerId !== pointerId) return
-    if (!hit || timeStamp - down.timeStamp >= 400 ||
-        Math.hypot(p.x - down.x, p.y - down.y) > 9) return cancel()
-    if (type === 'pointerup') {
-      cancel()
-      return true
-    }
-  }
-  return { handle, cancel }
-}
-
 function title(ctx, box) {
   ctx.save()
   ctx.translate(box.x, box.y)
@@ -58,58 +33,13 @@ function title(ctx, box) {
   ctx.restore()
 }
 
-// Only the loopback preview emulates the platform's single entry button.
-function startButton(ctx, { x, y, w, h }) {
-  const cx = x + w / 2, cy = y + h / 2
-  const gold = ctx.createLinearGradient(0, cy - 32, 0, cy + 32)
-  gold.addColorStop(0, '#fff59a')
-  gold.addColorStop(.6, '#ffcf33')
-  gold.addColorStop(1, '#ff9e12')
-  for (const [dy, color, edge, weight] of [[5, '#dc630c', '#fff8de', 9],
-    [5, '#dc630c', '#743216', 4], [0, gold, '#743216', 4]]) {
-    ctx.beginPath()
-    ctx.roundRect(x + 5, cy - 32 + dy, w - 10, 64, 29)
-    ctx.fillStyle = color
-    ctx.fill()
-    ctx.strokeStyle = edge
-    ctx.lineWidth = weight
-    ctx.stroke()
-  }
-  ctx.font = 'bold 30px TowerType, serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#6b2c09'
-  ctx.fillText('开始盖楼', cx - 10, cy, w - 60)
-  ctx.beginPath()
-  ctx.moveTo(cx + 66, cy - 10)
-  ctx.lineTo(cx + 79, cy)
-  ctx.lineTo(cx + 66, cy + 10)
-  ctx.closePath()
-  ctx.fill()
-}
-
 export function createScene() {
-  const tap = singleTap()
   const g = Tower.create(4)
-  let app, pending, lastView
+  let app, lastView
   const heading = dy.createCanvas()
-  function cancel() {
-    tap.cancel()
-    clearTimeout(pending)
-    pending = null
-  }
+  // The host owns the only Feed button and sends the scene change.
   return {
     mount(value) { app = value },
-    unmount: cancel,
-    lostCapture: tap.cancel,
-    cancel,
-    onPointer(type, p, event) {
-      if (!app.preview) return
-      if (type === 'pointerdown' && pending != null) return cancel()
-      if (tap.handle(type, p, event, app.view.cta)) {
-        pending = setTimeout(() => app.enterDetail(), 260)
-      }
-    },
     update(dt) {
       g.t += dt
       g.phase = .46 * Math.cos(g.t * 1.1)
@@ -131,8 +61,6 @@ export function createScene() {
         title(text, { ...view.title, y: 58 })
       }
       ctx.drawImage(heading, 0, view.title.y - 58, view.width, 132)
-      if (app.preview) startButton(ctx, view.cta)
-    },
-    inspect: () => ({ scene: 'feed', cta: app.view.cta, title: app.view.title })
+    }
   }
 }
