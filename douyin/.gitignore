@@ -1,5 +1,0 @@
-test-results/
-playwright-report/
-.playwright/
-*.log
-node_modules
