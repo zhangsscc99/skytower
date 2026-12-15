@@ -1,3 +1,5 @@
+DONE sha=7a29d1e
+
 # Skytower（摩天楼跳跃）— 抖音小站版验收报告（REPORT-douyin）
 
 > 分支：`lane/douyin` · 执行环境：服务器 Linux（`agy` / `gemini-4-neon-high`）· 设计文档：[DESIGN-douyin.md](DESIGN-douyin.md)
